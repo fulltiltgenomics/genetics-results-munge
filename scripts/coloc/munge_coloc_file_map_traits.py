@@ -4,14 +4,18 @@ import os
 import sys
 
 # Second pass over the colocQC munged intermediate: split trait1/trait2 into
-# trait/trait_original and map eQTL Catalogue molecular-trait IDs (trait2) to gene names.
+# trait/trait_original and map expression and splicing QTL molecular-trait IDs (trait2) to
+# gene names.
 #
 # R14 layout assumptions (verified against the data):
 #   - side 1 is always FinnGen GWAS -> trait1 is an endpoint, never gene-mapped
 #   - eQTL Catalogue datasets are on side 2 and carry a QTD... dataset id (set by
 #     munge_coloc_file.py); their trait2 is a phenotype id (ge/exon/tx/txrev/
 #     microarray/aptamer/leafcutter/majiq) that we map to a gene name
-#   - non-catalogue side-2 datasets (FinnLiver, FinnGen QTL/GWAS) keep their raw trait
+#   - non-catalogue eQTL/sQTL datasets on side 2 (FinnGen snRNAseq, FinnLiver) name their
+#     trait by Ensembl gene, transcript or txrev id and get the same gene-name mapping; their
+#     trait2_original stays the raw id, without a quant suffix
+#   - every other non-catalogue side-2 dataset (pQTL, metaboQTL, GWAS) keeps its raw trait
 #
 # Gene-name mapping uses the eQTL Catalogue phenotype-metadata files next to the
 # dataset-metadata file (in <metadata_dir>/metadata/). majiq has no phenotype-metadata
@@ -31,6 +35,10 @@ LEADING_COLS = [
     "cell_type1",
     "cell_type2",
 ]
+
+
+# non-catalogue data types whose trait is an Ensembl gene, transcript or txrev id
+GENE_ID_DATA_TYPES = ["eQTL", "sQTL"]
 
 
 def _build_lookups(pheno_dir):
@@ -75,6 +83,9 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
     data = pl.read_csv(filename, separator="\t", infer_schema_length=100000, null_values=["NA"])
 
     is_cat = pl.col("dataset2").str.starts_with("QTD")
+    # limited to the data types whose ids the lookups were built for: a protein or GWAS trait
+    # that happened to equal a catalogue phenotype id would otherwise be renamed
+    names_gene = is_cat | pl.col("data_type2").is_in(GENE_ID_DATA_TYPES)
     data = (
         data.with_columns(
             pl.col("trait1").alias("trait1_original"),
@@ -92,8 +103,8 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
             .then(pl.concat_str(pl.col("trait2"), pl.col("_quant2"), separator="|"))
             .otherwise(pl.col("trait2"))
             .alias("trait2_original"),
-            # mapped gene name for catalogue traits; raw trait kept if unmapped or non-catalogue
-            pl.when(is_cat)
+            # mapped gene name; the raw trait is kept where nothing maps
+            pl.when(names_gene)
             .then(pl.coalesce(pl.col("gene_by_pheno"), pl.col("gene_by_id"), pl.col("trait2")))
             .otherwise(pl.col("trait2"))
             .alias("trait2"),
