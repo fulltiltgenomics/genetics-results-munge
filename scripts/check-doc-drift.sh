@@ -33,6 +33,8 @@ check '^scripts/(munge_rcnv|rcnv_liftover_windows)\.(py|sh)$' '^docs/rcnv-[^/]*\
 check '^wdl/(munge_finngen_finemapping_results|qtl_file)' "$DOC_README" \
     'wdl/munge_finngen_finemapping_results*, wdl/qtl_file.wdl -> README.md (WDL pipeline inputs, the Cromwell examples, output columns)'
 
+check '^scripts/build_trait_embeddings\.(py|sh)$' '^docs/trait-embeddings\.md$' \
+    'scripts/build_trait_embeddings.{py,sh} -> docs/trait-embeddings.md (release layout and pointer, normalisation rule, model choice, incremental rebuild)'
 check '^scripts/(build_gene_sets\.(py|sh)|gene_set_bundle\.py)$' '^docs/gene-sets\.md$' \
     'scripts/build_gene_sets.{py,sh}, scripts/gene_set_bundle.py -> docs/gene-sets.md (collections taken and refused, the licence table, id mapping rules, bundle layout, staging)'
 
