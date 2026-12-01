@@ -54,9 +54,11 @@ INPUT 3 — peak -> gene links  (--links, OPTIONAL)
 
 Genome build: hg19 -> LIFTED OVER to hg38 (the distinctive requirement for this dataset).
 
-OUTPUT — canonical `open_chromatin` long TSV, 18 columns IN THIS ORDER (tab-separated):
+OUTPUT — canonical `open_chromatin` long TSV, the columns of `peak_utils.OPEN_CHROMATIN_COLUMNS`
+IN THAT ORDER (tab-separated):
   chrom, start, end, peak_id, dataset, cell_type, tissue, life_stage, condition, assay,
-  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version
+  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version,
+  cell_type_name, cell_type_context
 The header's first token is written as `#chrom` (comment-prefixed) following this repo's
 convention (cf. munge_hpa.py `#dataset`, sumstats `#chr`): it makes the header a tabix meta line so
 `tabix -p bed` skips it while the logical column name stays `chrom`.
@@ -80,6 +82,10 @@ Field rules for Calderon (see task genetics-results-suite-bzl.17):
   uberon_id        empty by default; optional UBERON:0000178 (blood) via --blood-uberon.
   target_gene(_id) from --links when present, else empty.
   version          "2019".
+  cell_type_name, cell_type_context
+                   readable name of `cell_type` and the tissue sampled, joined from
+                   metadata/cell_type_labels.tsv on (resource, cell_type); NA for a label the
+                   table does not list.
 
 LIFTOVER (hg19 -> hg38) — the distinctive step:
   Uses UCSC liftOver with the hg19ToHg38 chain. Default chain URL (documented, NOT auto-downloaded):
@@ -121,6 +127,7 @@ import polars as pl
 
 from peak_utils import (
     OPEN_CHROMATIN_COLUMNS,
+    add_cell_type_names,
     filter_canonical,
     numeric_chrom_expr,
     open_chromatin_gcs_paths,
@@ -454,7 +461,7 @@ def liftover_intervals(intervals: pl.DataFrame, args: argparse.Namespace) -> pl.
 # assemble canonical output
 # ---------------------------------------------------------------------------
 def build_output(long_hg38: pl.LazyFrame, args: argparse.Namespace) -> pl.LazyFrame:
-    """Assemble the 18 canonical columns from a lifted (hg38) long table.
+    """Assemble the canonical columns from a lifted (hg38) long table.
 
     long_hg38 carries: chrom, start, end, cell_type, condition, score, score_type. Operates lazily
     so the full atlas is never materialized in RAM (the count-matrix melt/aggregate already happened
@@ -487,11 +494,11 @@ def build_output(long_hg38: pl.LazyFrame, args: argparse.Namespace) -> pl.LazyFr
         pl.lit(BLOOD_UBERON if args.blood_uberon else None, dtype=pl.Utf8).alias("uberon_id"),
         pl.lit(VERSION).alias("version"),
     )
-    return df.select(OUTPUT_COLUMNS)
+    return add_cell_type_names(df, RESOURCE).select(OUTPUT_COLUMNS)
 
 
 def transform(args: argparse.Namespace, work_dir: Path) -> pl.LazyFrame:
-    """counts (+ optional DA) -> chunked/disk-backed long hg19 -> liftOver -> hg38 -> 18 columns.
+    """counts (+ optional DA) -> chunked/disk-backed long hg19 -> liftOver -> hg38 -> output columns.
 
     Returns a LazyFrame scanning the on-disk aggregated parts joined to the hg38 liftOver mapping.
     Nothing except the small unique-peak set and the liftOver mapping is held in RAM; `work_dir`
@@ -612,13 +619,13 @@ def run_sample() -> None:
     write_open_chromatin(out, out_path, OUTPUT_COLUMNS)
 
     # empty cells serialize as the literal "NA" (n_cells/cell_ontology_id/uberon_id/target_gene*);
-    # every row still has 18 columns
+    # every row still has every column
     import gzip
     with gzip.open(out_path, "rt") as fh:
         body_lines = [ln for ln in fh if not ln.startswith("#")]
-    assert all(len(ln.rstrip("\n").split("\t")) == 18 for ln in body_lines), "not 18 columns"
+    assert all(len(ln.rstrip("\n").split("\t")) == len(OUTPUT_COLUMNS) for ln in body_lines), "wrong column count"
     assert any("\tNA\t" in ln or ln.rstrip("\n").endswith("\tNA") for ln in body_lines), "no NA emitted"
-    print(f"  empty cells rendered as NA, 18 columns per row: OK ({len(body_lines)} rows)")
+    print(f"  empty cells rendered as NA, {len(OUTPUT_COLUMNS)} columns per row: OK ({len(body_lines)} rows)")
 
     # validate the interval index answers overlap queries (numeric seqnames, incl. chrX->23)
     q = subprocess.run(["tabix", out_path, "1:200300-200400"], capture_output=True, text=True, check=True)

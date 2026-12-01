@@ -47,9 +47,11 @@ INPUT 2 — peak -> gene links  (--links, OPTIONAL)
 
 Genome build: hg38 (per the paper and the epic design) — NO liftOver.
 
-OUTPUT — canonical `open_chromatin` long TSV, 18 columns IN THIS ORDER (tab-separated):
+OUTPUT — canonical `open_chromatin` long TSV, the columns of `peak_utils.OPEN_CHROMATIN_COLUMNS`
+IN THAT ORDER (tab-separated):
   chrom, start, end, peak_id, dataset, cell_type, tissue, life_stage, condition, assay,
-  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version
+  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version,
+  cell_type_name, cell_type_context
 The header's first token is written as `#chrom` (comment-prefixed) following this repo's
 convention (cf. munge_hpa.py `#dataset`, sumstats `#chr`): it makes the header a tabix meta line
 so `tabix -p bed` skips it while the logical column name stays `chrom`.
@@ -72,6 +74,10 @@ Field rules for ROSMAP / Xiong 2023 (see task genetics-results-suite-bzl.18):
   uberon_id        empty by default; optional UBERON:0000451 (prefrontal cortex) via --pfc-uberon.
   target_gene(_id) from --links when present, else empty.
   version          "2023".
+  cell_type_name, cell_type_context
+                   readable name of `cell_type` and the tissue sampled, joined from
+                   metadata/cell_type_labels.tsv on (resource, cell_type); NA for a label the
+                   table does not list.
 
 INDEXING CONTRACT (from the epic design, surfaced by the results-api open_chromatin review):
   open_chromatin files MUST be INTERVAL-indexed: `tabix -p bed` (i.e. -s1 -b2 -e3, distinct
@@ -98,6 +104,7 @@ import polars as pl
 
 from peak_utils import (
     OPEN_CHROMATIN_COLUMNS,
+    add_cell_type_names,
     load_gene_links,
     normalize_coords,
     open_chromatin_gcs_paths,
@@ -269,7 +276,7 @@ def load_peaks(args: argparse.Namespace) -> pl.DataFrame:
 
 
 def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    """Assemble the 18 canonical columns in order from the long (peak, cell_type) table."""
+    """Assemble the canonical columns in order from the long (peak, cell_type) table."""
     score_type = args.score_type or ("score" if args.score_idx is not None else "presence")
 
     df = long.with_columns(
@@ -300,7 +307,7 @@ def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
         pl.lit("UBERON:0000451" if args.pfc_uberon else None, dtype=pl.Utf8).alias("uberon_id"),
         pl.lit(VERSION).alias("version"),
     )
-    return df.select(OUTPUT_COLUMNS)
+    return add_cell_type_names(df, RESOURCE).select(OUTPUT_COLUMNS)
 
 
 def _synthetic_inputs(tmpdir: Path) -> tuple[str, str]:
@@ -372,7 +379,6 @@ def run_sample() -> None:
     out = build_output(long, args)
 
     assert out.columns == OUTPUT_COLUMNS, f"column order mismatch: {out.columns}"
-    assert len(out.columns) == 18, f"expected 18 columns, got {len(out.columns)}"
     print(f"  output has {len(out.columns)} columns in canonical order: OK")
 
     conds = set(out["condition"].unique().to_list())
@@ -420,13 +426,13 @@ def run_sample() -> None:
     write_open_chromatin(out, out_path, OUTPUT_COLUMNS)
 
     # empty cells serialize as the literal "NA" (n_cells/cell_ontology_id/uberon_id and, on the
-    # union peak, target_gene*); every row still has 18 columns
+    # union peak, target_gene*); every row still has every column
     import gzip
     with gzip.open(out_path, "rt") as fh:
         body_lines = [ln for ln in fh if not ln.startswith("#")]
-    assert all(len(ln.rstrip("\n").split("\t")) == 18 for ln in body_lines), "not 18 columns"
+    assert all(len(ln.rstrip("\n").split("\t")) == len(OUTPUT_COLUMNS) for ln in body_lines), "wrong column count"
     assert any("\tNA\t" in ln or ln.rstrip("\n").endswith("\tNA") for ln in body_lines), "no NA emitted"
-    print(f"  empty cells rendered as NA, 18 columns per row: OK ({len(body_lines)} rows)")
+    print(f"  empty cells rendered as NA, {len(OUTPUT_COLUMNS)} columns per row: OK ({len(body_lines)} rows)")
 
     # the symbols-without-ids peak serializes target_gene_id as the literal NA (not "" or ",")
     na_fields = next(ln.rstrip("\n").split("\t") for ln in body_lines if "1-100100-100600" in ln)

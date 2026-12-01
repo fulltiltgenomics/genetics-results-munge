@@ -38,9 +38,11 @@ INPUT 3 — cell-type metadata  (--cell-metadata, OPTIONAL)
 
 Genome build: hg38 (per the paper and the epic design) — NO liftOver.
 
-OUTPUT — canonical `open_chromatin` long TSV, 18 columns IN THIS ORDER (tab-separated):
+OUTPUT — canonical `open_chromatin` long TSV, the columns of `peak_utils.OPEN_CHROMATIN_COLUMNS`
+IN THAT ORDER (tab-separated):
   chrom, start, end, peak_id, dataset, cell_type, tissue, life_stage, condition, assay,
-  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version
+  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version,
+  cell_type_name, cell_type_context
 The header's first token is written as `#chrom` (comment-prefixed) following this repo's
 convention (cf. munge_hpa.py `#dataset`, sumstats `#chr`): it makes the header a tabix meta
 line so `tabix -p bed` skips it while the logical column name stays `chrom`.
@@ -62,6 +64,10 @@ Field rules for Li 2023 (see task genetics-results-suite-bzl.14):
   uberon_id        empty.
   target_gene(_id) from --ccre-gene-links when present, else empty.
   version          "2023".
+  cell_type_name, cell_type_context
+                   readable name of `cell_type` and the tissue sampled, joined from
+                   metadata/cell_type_labels.tsv on (resource, cell_type); NA for a label the
+                   table does not list.
 
 INDEXING CONTRACT (from the epic design, surfaced by the results-api open_chromatin review):
   open_chromatin files MUST be INTERVAL-indexed: `tabix -p bed` (i.e. -s1 -b2 -e3, distinct
@@ -174,10 +180,10 @@ def load_matrix(args: argparse.Namespace) -> pl.DataFrame:
 
 
 def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    """Assemble the 18 canonical columns in order from the long (cCRE, cell_type) table."""
+    """Assemble the canonical columns in order from the long (cCRE, cell_type) table."""
     # load_matrix always emits a "score" column (null for presence matrices), so no fallback needed
     return build_matrix_output(
-        long, args,
+        long, args, RESOURCE,
         dataset=DATASET, tissue=TISSUE, life_stage=LIFE_STAGE, condition=CONDITION, assay=ASSAY,
         score_type=args.score_type, cell_ontology_id=None, uberon_id=None, version=VERSION,
     )

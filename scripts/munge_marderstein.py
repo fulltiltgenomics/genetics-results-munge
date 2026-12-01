@@ -16,9 +16,9 @@ Source (Synapse project "neuro_variants" syn64693551; second release entity syn7
   - ENCODE adult-heart snATAC is a separate PUBLIC accession (assay snATAC, not scATAC).
 
 This ONE script emits THREE files, selected by --product:
-  --product open_chromatin  -> marderstein_open_chromatin.tsv.gz   (18 open_chromatin cols; INTERVAL index)
-  --product chrombpnet      -> marderstein_chrombpnet.tsv.gz       (18 variant_effect cols; POINT index)
-  --product flare           -> marderstein_flare.tsv.gz            (18 variant_effect cols; POINT index)
+  --product open_chromatin  -> marderstein_open_chromatin.tsv.gz   (the open_chromatin cols; INTERVAL index)
+  --product chrombpnet      -> marderstein_chrombpnet.tsv.gz       (the variant_effect cols; POINT index)
+  --product flare           -> marderstein_flare.tsv.gz            (the variant_effect cols; POINT index)
 
 REAL peaks layout (VERIFIED against Synapse syn64716764): 5 study SUBFOLDERS, each with per-context
 ENCODE narrowPeak BEDs "<study>.<context>.overlap.peaks.bed.gz" (134 files, ~800 MB). narrowPeak is
@@ -46,6 +46,12 @@ OUTPUT CONVENTIONS (applied to all three products):
   - chrom NUMERIC: the `chrom` column, `peak_id`, and the `variant` token strip any "chr" prefix and
     map X->23, Y->24, M/MT->26 (else the numeric contig). peak_id = "<numchrom>-<start>-<end>".
   - EMPTY -> "NA": every empty/missing output cell is written as the literal string "NA".
+  - cell_type_name / cell_type_context: the last two columns of all three products, the readable
+    name of `cell_type` and the tissue sampled, joined from metadata/cell_type_labels.tsv on
+    (resource, cell_type). `cell_type` itself stays the source's "<study>.<context>" label. NA for
+    a label the table does not list and for the pan-context FLARE rows, which have no cell_type.
+    The Corces 2020 doublet cluster (corces_2020.Cluster18) is KEPT and named "Doublets": the
+    table records why its authors excluded it, and dropping it is left to the consumer.
 
 INDEXING CONTRACT (from the epic design — the results-api overlap/point engines depend on it):
   - open_chromatin (Product A): INTERVAL-indexed  `tabix -p bed` (-s1 -b2 -e3, distinct start/end).
@@ -82,9 +88,12 @@ from pathlib import Path
 import polars as pl
 
 from peak_utils import (
+    CELL_TYPE_NAME_COLUMNS,
     INTERVAL_INDEX,
+    LAYOUT,
     OPEN_CHROMATIN_COLUMNS,
     POINT_INDEX,
+    add_cell_type_names,
     append_body,
     external_sort_bgzip_index,
     filter_canonical,
@@ -103,11 +112,11 @@ OC_COLUMNS = OPEN_CHROMATIN_COLUMNS
 OC_CONDITION = "unknown"                 # atlases default to unknown biological condition
 OC_DEFAULT_ASSAY = "scATAC"              # Synapse contexts; ENCODE adult-heart overridden to snATAC
 
-# ---- Product B: variant_effect (shared 18-col schema) --------------------------------------------
+# ---- Product B: variant_effect (one schema shared by chrombpnet and flare) -------------------------
 VE_COLUMNS = [
     "chrom", "pos", "ref", "alt", "variant", "rsid", "dataset", "model", "cell_type", "tissue",
     "life_stage", "score", "score_type", "mlog10p", "predicted_direction", "quantile_rank",
-    "is_significant", "version",
+    "is_significant", "version", *CELL_TYPE_NAME_COLUMNS,
 ]
 DATASET_CHROMBPNET = "marderstein_chrombpnet"
 MODEL_CHROMBPNET = "chrombpnet"
@@ -125,16 +134,16 @@ _GCS_FINNGEN = "gs://finngen-commons/results_api_data"
 _GCS_DALY = "gs://daly-genetics-results"
 GCS = {
     "open_chromatin": (
-        f"{_GCS_FINNGEN}/open_chromatin/{RESOURCE}/{DATASET_OPEN}.tsv.gz",
-        f"{_GCS_DALY}/open_chromatin/{RESOURCE}/{DATASET_OPEN}.tsv.gz",
+        f"{_GCS_FINNGEN}/open_chromatin/{RESOURCE}/{LAYOUT}/{DATASET_OPEN}.tsv.gz",
+        f"{_GCS_DALY}/open_chromatin/{RESOURCE}/{LAYOUT}/{DATASET_OPEN}.tsv.gz",
     ),
     "chrombpnet": (
-        f"{_GCS_FINNGEN}/variant_effect/{RESOURCE}/{DATASET_CHROMBPNET}.tsv.gz",
-        f"{_GCS_DALY}/variant_effect/{RESOURCE}/{DATASET_CHROMBPNET}.tsv.gz",
+        f"{_GCS_FINNGEN}/variant_effect/{RESOURCE}/{LAYOUT}/{DATASET_CHROMBPNET}.tsv.gz",
+        f"{_GCS_DALY}/variant_effect/{RESOURCE}/{LAYOUT}/{DATASET_CHROMBPNET}.tsv.gz",
     ),
     "flare": (
-        f"{_GCS_FINNGEN}/variant_effect/{RESOURCE}/{DATASET_FLARE}.tsv.gz",
-        f"{_GCS_DALY}/variant_effect/{RESOURCE}/{DATASET_FLARE}.tsv.gz",
+        f"{_GCS_FINNGEN}/variant_effect/{RESOURCE}/{LAYOUT}/{DATASET_FLARE}.tsv.gz",
+        f"{_GCS_DALY}/variant_effect/{RESOURCE}/{LAYOUT}/{DATASET_FLARE}.tsv.gz",
     ),
 }
 
@@ -411,7 +420,7 @@ def build_open_chromatin(long: pl.DataFrame, args: argparse.Namespace) -> pl.Dat
         pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
         pl.lit(VERSION).alias("version"),
     )
-    return df.select(OC_COLUMNS)
+    return add_cell_type_names(df, RESOURCE).select(OC_COLUMNS)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -439,7 +448,7 @@ def _variant_string(numeric_chrom: bool) -> pl.Expr:
 
 
 def _finalize_variant_effect(df: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    """Add the `variant` column and select the 18 canonical columns.
+    """Add the `variant` column and the cell-type names, and select the canonical columns.
 
     convention A: the output `chrom` column is made NUMERIC (chrX=23 etc.), consistent with the
     numeric-chrom `variant` token, so tabix seqnames match the variant_effect table's chr encoding.
@@ -451,7 +460,7 @@ def _finalize_variant_effect(df: pl.DataFrame, args: argparse.Namespace) -> pl.D
     df = df.with_columns(variant.alias("variant"))
     if not args.variant_keep_chr:
         df = df.with_columns(numeric_chrom_expr().alias("chrom"))
-    return df.select(VE_COLUMNS)
+    return add_cell_type_names(df, RESOURCE).select(VE_COLUMNS)
 
 
 def _quantile_rank_over(value: pl.Expr, group: str | None) -> pl.Expr:
@@ -662,7 +671,7 @@ def _wide_context_map(contexts: list[str]) -> pl.DataFrame:
 def _reshape_wide_batch(
     df: pl.DataFrame, layout: _WideLayout, ctx_map: pl.DataFrame, args: argparse.Namespace,
 ) -> tuple[pl.DataFrame, int]:
-    """One wide batch -> filtered 18-col variant_effect long rows. Returns (rows, total_pairs_seen).
+    """One wide batch -> filtered variant_effect long rows. Returns (rows, total_pairs_seen).
 
     Streamable single-pass thresholding: melt the pval triplet, compute mlog10p = -log10(pval), keep
     only rows with mlog10p >= --mlog10p-thresh, THEN join the (much smaller) survivors to the melted
@@ -1270,7 +1279,7 @@ def _sample_chrombpnet_wide(tmpdir: Path) -> None:
     body = subprocess.run(["bgzip", "-dc", out_path], capture_output=True, text=True, check=True).stdout
     lines = [l for l in body.strip().split("\n") if l]
     cols = lines[0].lstrip("#").split("\t")
-    assert cols == VE_COLUMNS, f"18-col order mismatch: {cols}"
+    assert cols == VE_COLUMNS, f"column order mismatch: {cols}"
     data = [dict(zip(cols, l.split("\t"))) for l in lines[1:]]
     kept = {(d["variant"], d["cell_type"]) for d in data}
     assert kept == {("1:1000:A:G", ctx1), ("23:200:C:T", ctx1)}, kept   # ctx2 sub-threshold dropped
@@ -1287,7 +1296,7 @@ def _sample_chrombpnet_wide(tmpdir: Path) -> None:
     tissue_of = {d["cell_type"]: (d["tissue"], d["life_stage"]) for d in data}
     assert tissue_of[ctx1] == ("brain", "fetal"), tissue_of
     print("  wide->long reshape: sub-threshold (variant,context) dropped; is_significant/mlog10p set; "
-          "numeric chrom+variant (chrX->23); NA nulls; 18-col order + POINT index: OK")
+          "numeric chrom+variant (chrX->23); NA nulls; column order + POINT index: OK")
     print("  kept rows:")
     for d in data:
         print(f"    {d['chrom']}\t{d['variant']}\t{d['cell_type']}\t{d['score']}\t{d['mlog10p']}")

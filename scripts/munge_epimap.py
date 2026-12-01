@@ -58,9 +58,11 @@ INPUTS
     intervals that may not coincide exactly with ChromHMM segment boundaries; supply a links
     file already keyed to the segment intervals, or extend this to an interval-overlap join. <<<
 
-OUTPUT — canonical `open_chromatin` long TSV, 18 columns IN THIS ORDER (tab-separated):
+OUTPUT — canonical `open_chromatin` long TSV, the columns of `peak_utils.OPEN_CHROMATIN_COLUMNS`
+IN THAT ORDER (tab-separated):
   chrom, start, end, peak_id, dataset, cell_type, tissue, life_stage, condition, assay,
-  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version
+  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version,
+  cell_type_name, cell_type_context
 The header's first token is written as `#chrom` (comment-prefixed) following this repo's
 convention (cf. munge_hpa.py `#dataset`, sumstats `#chr`): it makes the header a tabix meta line
 so `tabix -p bed` skips it while the logical column name stays `chrom`.
@@ -84,6 +86,10 @@ Field rules for EpiMap:
                    else empty.
   target_gene(_id) from --links when present, else empty.
   version          "2021".
+  cell_type_name, cell_type_context
+                   readable name of `cell_type` and the tissue sampled, joined from
+                   metadata/cell_type_labels.tsv on (resource, cell_type); NA for a label the
+                   table does not list.
 
 INDEXING CONTRACT (from the epic design, surfaced by the results-api open_chromatin review):
   open_chromatin files MUST be INTERVAL-indexed: `tabix -p bed` (i.e. -s1 -b2 -e3, distinct
@@ -110,6 +116,7 @@ import polars as pl
 
 from peak_utils import (
     OPEN_CHROMATIN_COLUMNS,
+    add_cell_type_names,
     append_body,
     external_sort_bgzip_index,
     filter_canonical,
@@ -326,7 +333,7 @@ def build_output_rows(
     links: pl.DataFrame | None,
     args: argparse.Namespace,
 ) -> pl.DataFrame:
-    """Assemble the 18 canonical columns for ONE biosample's long (segment, state) rows.
+    """Assemble the canonical columns for ONE biosample's long (segment, state) rows.
 
     tissue/life_stage/uberon are constant per biosample so they are added as literals (no join),
     keeping the transform memory-bounded when called per-file in the streaming path. `links` (if
@@ -361,11 +368,11 @@ def build_output_rows(
         pl.lit(VERSION).alias("version"),
     )
 
-    return df.select(OUTPUT_COLUMNS)
+    return add_cell_type_names(df, RESOURCE).select(OUTPUT_COLUMNS)
 
 
 def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    """In-memory assembly of the full 18-col table (used by --sample); loops per biosample."""
+    """In-memory assembly of the full table (used by --sample); loops per biosample."""
     biomap = load_biosample_metadata(args)
     links = load_gene_links(args.links, args) if args.links else None
     frames = [
@@ -391,7 +398,7 @@ def load_all_calls(files: list[str], args: argparse.Namespace) -> pl.DataFrame:
 
 
 def run_streaming(files: list[str], args: argparse.Namespace, output_path: str) -> None:
-    """Full build processing ONE CALLS file at a time, appending 18-col rows to an on-disk temp.
+    """Full build processing ONE CALLS file at a time, appending its rows to an on-disk temp.
 
     No biosample's rows are held in RAM beyond its own file; after all files the temp is
     external-sorted, bgzipped and interval-indexed. Peak RAM ~ one biosample's segment frame."""
@@ -501,7 +508,6 @@ def run_sample() -> None:
     out = build_output(long, args)
 
     assert out.columns == OUTPUT_COLUMNS, f"column order mismatch: {out.columns}"
-    assert len(out.columns) == 18
     print(f"  output has {len(out.columns)} columns in canonical order: OK")
 
     # excluded states dropped; only included states survive, each as chromhmm:<State>
@@ -556,13 +562,13 @@ def run_sample() -> None:
     out_path = str(tmpdir / f"{DATASET}.sample.tsv.gz")
     write_open_chromatin(out, out_path, OUTPUT_COLUMNS)
 
-    # empty cells serialize as the literal "NA" (score is presence-based -> NA); 18 columns per row
+    # empty cells serialize as the literal "NA" (score is presence-based -> NA); every column on every row
     import gzip
     with gzip.open(out_path, "rt") as fh:
         body_lines = [ln for ln in fh if not ln.startswith("#")]
-    assert all(len(ln.rstrip("\n").split("\t")) == 18 for ln in body_lines), "not 18 columns"
+    assert all(len(ln.rstrip("\n").split("\t")) == len(OUTPUT_COLUMNS) for ln in body_lines), "wrong column count"
     assert any("\tNA\t" in ln for ln in body_lines), "no NA emitted"
-    print(f"  empty cells rendered as NA, 18 columns per row: OK ({len(body_lines)} rows)")
+    print(f"  empty cells rendered as NA, {len(OUTPUT_COLUMNS)} columns per row: OK ({len(body_lines)} rows)")
 
     # the symbols-without-ids segment serializes target_gene_id as the literal NA (not "" or ",")
     na_fields = next(ln.rstrip("\n").split("\t") for ln in body_lines if "3-123400-123900" in ln)
