@@ -124,7 +124,7 @@ parts that got copied across the family and then had to be corrected across it. 
   what that costs — read those, not a list here; the list is what went stale first
 - what stays in the script: `load_*`, the transform, and the column definition — the final
   `select()`, or the columns passed to a family's shared runner (`exome_utils.py` for the
-  gene-burden and SCHEMA variant munges, `sumstat_utils.py` for the rsID-joined sumstats,
+  gene-burden munges, `sumstat_utils.py` for the rsID-joined sumstats,
   `peak_utils.py` for the peak matrices). Those encode one paper's facts and are the reason
   the nearest script reads as its dataset's spec; a shared runner takes them as arguments
   and must not grow a per-paper branch

@@ -53,7 +53,7 @@ Tool and chain, both fetched from UCSC for this run (neither is vendored in the 
 
 ## Procedure
 
-Taken from `scripts/munge_calderon.py`, this repo's only liftOver munge (`liftover_intervals()`):
+Taken from `scripts/munge_calderon.py`'s `liftover_intervals()`:
 the **whole interval** is lifted as one BED4 record whose name is the GRCh37 key, with UCSC
 defaults (`minMatch` 0.95, no `-multiple`); keys that map more than once are dropped as
 multi-mapped, and keys landing on a different chromosome than their GRCh37 chromosome are dropped
