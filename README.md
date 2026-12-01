@@ -357,7 +357,7 @@ gene_most_severe    gene of most severe consequence
 
 `trait` is the name a trait is shown and selected by, `trait_original` the identifier it has at its source. What that means depends on the resource:
 
-- FinnGen-format fine-mapping (the WDL pipeline): `trait_original` is the phenotype code. With a phenotype metadata file `trait` is the phenostring with spaces replaced by underscores, falling back to the code for a phenotype the file does not name; without one both columns are the code.
+- FinnGen-format fine-mapping (the WDL pipeline): `trait_original` is the phenotype code. With a phenotype metadata file `trait` is the phenostring with spaces replaced by underscores, falling back to the code for a phenotype the file does not name; without one both columns are the code. A trait mapping file (the pQTL reagent-to-gene tables) is applied the same way, and a trait it maps to a literal `NA` counts as one it does not name, so a SomaScan aptamer with no gene keeps its aptamer id as `trait`.
 - Open Targets: `trait_original` is the study accession and `trait` is the study's `traitFromSource` followed by `_(<accession>)`, e.g. `Type_2_diabetes_(GCST004602)`. Many accessions share one trait name, so the suffix is what makes `trait` identify a study. Whitespace in the name becomes underscores and double quotes become single quotes; other punctuation and non-ASCII letters are kept as the source has them.
 - QTL results: `trait` contains the gene name while `trait_original` contains the original QTL trait name depending on the dataset, e.g. ENSG gene id.
 

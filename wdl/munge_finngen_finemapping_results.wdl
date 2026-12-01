@@ -613,6 +613,12 @@ task join_and_merge {
                 pl.read_csv(trait_mapping_file, separator="\t", has_header=False)
                 .rename({"column_1": "trait", "column_2": "mapped_trait"})
                 .select("trait", "mapped_trait")
+                # a mapping file writes a literal NA for a trait it has no name for (the SomaScan
+                # table does, for aptamers with no gene). polars reads that as the string "NA", so
+                # left in it is a mapping like any other and every such trait is renamed to "NA".
+                # dropped, the trait is unmapped and takes that route in merge(): its original
+                # name, or null_traits under require_trait_mapping
+                .filter(pl.col("mapped_trait").is_not_null() & (pl.col("mapped_trait") != "NA"))
             )
         else:
             trait_mapping = None
