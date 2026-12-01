@@ -1,21 +1,23 @@
 #!/bin/bash
 #
-# Run the genebass gene burden Hail export, then build the two products served
+# Run the genebass gene burden Hail export, then build the three products served
 # downstream:
 #
 #   ${PREFIX}.mlog10p_gt4.tsv.gz   combined significant hits, tabixed on the gene
-#                                  locus — what /gene_based/{gene} reads
+#                                  locus — what /gene_based/{gene} reads by default
 #   ${PREFIX}_per_trait/<trait>.tsv.gz
 #                                  full unfiltered results for one trait, tabixed
 #                                  on the gene locus — what
 #                                  /gene_based_results_by_phenotype reads and what
 #                                  the BigQuery gene_burden_results table is loaded from
+#   ${PREFIX}.unfiltered.tsv.gz    every row of every trait, tabixed on the gene
+#                                  locus — what /gene_based/{gene} reads when asked
+#                                  for a gene's rows below the threshold
 #
-# There is deliberately no combined UNFILTERED tabixed file: the unfiltered export
-# is ~343M rows (76k gene x annotation rows x 4.5k phenotypes), so sorting it whole
-# is a shuffle no single machine handles comfortably. Every consumer wants either
-# one trait or the significant hits, and both are cheap to produce from the
-# unsorted export.
+# The unfiltered export is one row per gene x annotation x phenotype, too many to
+# sort whole in Hail or in one `sort`. The combined unfiltered file is therefore
+# built last, from the per-trait files: each is already sorted and indexed, so
+# merge_burden_per_trait.py sorts one chromosome of them at a time.
 #
 # Usage:
 #   ./convert_genebass_gene_results.sh [input_mt] [output_prefix] [pheno_blacklist] [gcs_output_dir]
@@ -65,10 +67,19 @@ python3 "${SCRIPT_DIR}/../split_burden_per_trait.py" \
     --trait-col 16 \
     --tabix-args "-s5 -b6 -e6"
 
+# combined unfiltered file, from the per-trait files just written
+python3 "${SCRIPT_DIR}/../merge_burden_per_trait.py" \
+    --input-dir "${PER_TRAIT_DIR}" \
+    --output "${PREFIX}.unfiltered.tsv.gz" \
+    --tmp-dir "$(dirname "${PREFIX}")" \
+    --trait-col 16 \
+    --tabix-args "-s5 -b6 -e6"
+
 if [ -n "$GCS_DIR" ]; then
     gcloud storage cp "${PREFIX}.mlog10p_gt4.tsv.gz" "${PREFIX}.mlog10p_gt4.tsv.gz.tbi" "${GCS_DIR%/}/"
+    gcloud storage cp "${PREFIX}.unfiltered.tsv.gz" "${PREFIX}.unfiltered.tsv.gz.tbi" "${GCS_DIR%/}/"
     gcloud storage rsync "${PER_TRAIT_DIR}" "${GCS_DIR%/}/gene_burden_per_trait"
 fi
 
 N_TRAITS=$(ls "$PER_TRAIT_DIR"/*.tsv.gz | wc -l)
-echo "Done! Created ${PREFIX}.mlog10p_gt4.tsv.gz and $N_TRAITS per-trait files in ${PER_TRAIT_DIR}/"
+echo "Done! Created ${PREFIX}.mlog10p_gt4.tsv.gz, ${PREFIX}.unfiltered.tsv.gz and $N_TRAITS per-trait files in ${PER_TRAIT_DIR}/"

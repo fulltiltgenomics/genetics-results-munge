@@ -281,11 +281,12 @@ The sumstat and exome scripts read their input from `--input` (`--input-dir` for
 
 ### per-trait burden files
 
-Gene burden results are served two ways, and the munging produces a file for each:
+Gene burden results are served by gene and by trait, and the munging produces a file for each:
 
 | file | contents | consumer |
 |---|---|---|
-| `<dataset>_gene_results.munged.tsv.gz` (Genebass: `gene_burden_results.mlog10p_gt4.tsv.gz`) | every trait of the dataset, tabixed on the gene locus (`-s5 -b6 -e6`) | the API's `/gene_based/{gene}` |
+| `<dataset>_gene_results.munged.tsv.gz` (Genebass: `gene_burden_results.mlog10p_gt4.tsv.gz`, BRaVa: `BRaVa_gene_results.mlog10p_gt4.tsv.gz`) | every trait of the dataset, tabixed on the gene locus (`-s5 -b6 -e6`); for Genebass and BRaVa only the rows with `mlog10p_burden > 4` | the API's `/gene_based/{gene}` by default |
+| Genebass `gene_burden_results.unfiltered.tsv.gz`, BRaVa `BRaVa_gene_results.tsv.gz` | every row of every trait, same tabix index | the API's `/gene_based/{gene}?min_mlog10p=<x>`, which is how a gene's sub-threshold rows across all traits are read |
 | `gene_burden_per_trait/<trait_original>.tsv.gz` | one trait, unfiltered, same tabix index | the API's `/gene_based_results_by_phenotype/{resource}/{trait}` and the BigQuery `gene_burden_results` load |
 
 `trait_original` names the per-trait file, so the IBD burden files are
@@ -303,16 +304,23 @@ file come from exactly the GENCODE version configured for that dataset. Pass
 `--gencode` the version the API declares (genebass v35, SCHEMA2/BipEx2/BRaVa v39,
 IBD exome v45); a mismatch returns nothing rather than erroring.
 
-Genebass is the one dataset with no combined **unfiltered** file. Its unfiltered
-export is one row per gene x annotation x phenotype — 75,767 x 4,501 = ~343M rows —
-so `convert_genebass_gene_results.py` exports it unsorted (sorting it in Hail is a
-~65 GB shuffle) straight to `.tsv.bgz`, and the two products are built from there:
-the `mlog10p_burden > 4` file is small enough to sort with `sort`, and
+Genebass's unfiltered export is one row per gene x annotation x phenotype, hundreds of
+millions of rows, so `convert_genebass_gene_results.py` exports it unsorted (sorting it in
+Hail is a ~65 GB shuffle) straight to `.tsv.bgz`, and the three products are built from there:
+the `mlog10p_burden > 4` file is small enough to sort with `sort`,
 [scripts/split_burden_per_trait.py](scripts/split_burden_per_trait.py) streams the
 export into one gzip temp file per trait and then sorts each one on its own
-(~76k rows). The other burden datasets are single-trait and small, so
-`write_exome_output()` writes their per-trait copy directly when given
-`--per-trait-dir`.
+(~76k rows), and [scripts/merge_burden_per_trait.py](scripts/merge_burden_per_trait.py)
+builds the combined unfiltered file back out of those per-trait files, asking each one for
+one chromosome at a time through its index and sorting that chromosome with `sort`, so
+neither RAM nor disk ever holds the whole export uncompressed. It counts the rows going
+into and coming out of every sort and takes `--expect-rows` to check the total against a
+number from elsewhere — BigQuery's `gene_burden_results` count for the dataset, which is
+loaded from the same per-trait files. The other burden datasets are small enough for
+`write_exome_output()` to write their combined file and per-trait copies directly when
+given `--per-trait-dir`; BRaVa's combined file can also be rebuilt from its per-trait
+directory with the merge script, which is what a run over a subset of its traits needs,
+since `munge_brava.py --stage` stages a combined file holding only the traits of that run.
 
 `split_burden_per_trait.py` also works on any other combined result file — pass
 `--trait-col 19 --tabix-args "-s2 -b3 -e3"` for the exome variant layout.

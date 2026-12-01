@@ -75,8 +75,9 @@ python3 munge_asc.py \
 
 # --- Genebass gene burden (needs Hail; see scripts/genebass/) ---
 # writes gene_burden_results.tsv.bgz (unfiltered, unsorted),
-# gene_burden_results.mlog10p_gt4.tsv.gz and gene_burden_results_per_trait/,
-# and uploads the latter two to the given GCS dir
+# gene_burden_results.mlog10p_gt4.tsv.gz, gene_burden_results_per_trait/ and
+# gene_burden_results.unfiltered.tsv.gz (the per-trait files merged back into one
+# gene-indexed file), and uploads all but the unsorted export to the given GCS dir
 # scripts/genebass/convert_genebass_gene_results.sh \
 # 	/mnt/disks/data/results.mt \
 # 	/mnt/disks/data/genebass_gene_burden/gene_burden_results \
@@ -85,7 +86,7 @@ python3 munge_asc.py \
 
 # --- BRaVa gene burden (scripts/munge_brava.sh is the wrapper; --stage publishes to
 #     gs://daly-genetics-results/exome_results/brava/) ---
-# every trait of a run shares one combined BRaVa_gene_results.mlog10p_gt4.tsv.gz, so the
+# every trait of a run shares one combined BRaVa_gene_results.tsv.gz and its mlog10p_gt4 companion, so the
 # measurement run munged its 10 files in one invocation: AFib in all 7 strata plus three metas
 python3 munge_brava.py \
 	--phenotypes 'AFib|all' LDLC BreastCanc_F HF \

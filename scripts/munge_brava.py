@@ -46,9 +46,15 @@ Selectors: `--phenotypes` takes phenocodes, where a bare `CODE` is the cross-anc
 
 Outputs: one combined `BRaVa_gene_results.tsv.gz` over every trait in the run plus the
 `mlog10p_burden > 4` companion `write_exome_output` builds beside it, and one unfiltered
-`gene_burden_per_trait/<trait_original>.tsv.gz` per trait. `--stage` uploads the filtered
-combined file and the per-trait files (the unfiltered combined file is a local by-product of the
-shared writer and is not served).
+`gene_burden_per_trait/<trait_original>.tsv.gz` per trait. `--stage` uploads all three: the
+API's `/gene_based/{gene}` answers from the filtered combined file by default and from the
+unfiltered one when asked for a gene's rows below the threshold. A run over a subset of the
+traits therefore stages a combined file holding only that subset; `merge_burden_per_trait.py`
+rebuilds the unfiltered combined file from a per-trait directory that has every trait, and the
+filtered one is that file's rows above the threshold. The filtered file results-api reads was
+built that way and staged as `BRaVa_gene_results.mlog10p_gt4.all_traits.tsv.gz`, beside the
+`--stage` name, which results-api cannot have replaced under it while it is running (it caches
+the index).
 """
 
 import argparse
@@ -224,6 +230,7 @@ def munge_trait(uri: str, cache: Path, gencode: pl.DataFrame, item: dict) -> tup
 
 
 def stage(output_dir: str, per_trait_dir: str, traits: list[str]) -> None:
+    upload_to_gcs(f"{output_dir}/{COMBINED}", STAGE_PREFIX + COMBINED)
     upload_to_gcs(f"{output_dir}/{FILTERED}", STAGE_PREFIX + FILTERED)
     for trait in traits:
         upload_to_gcs(f"{per_trait_dir}/{trait}.tsv.gz",
