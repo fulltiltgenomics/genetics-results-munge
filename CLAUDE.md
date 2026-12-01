@@ -102,7 +102,12 @@ parts that got copied across the family and then had to be corrected across it. 
   has no index for the shared writer to build — and say which in that script's docstring. Several already do;
   `grep -l '"bgzip"' scripts/*.py` is the live list, not a line here
 - peak / open-chromatin / variant-effect tables: `scripts/peak_utils.py` — the numeric
-  chromosome expression, the canonical-contig filter, and the sort → bgzip → tabix write. A
+  chromosome expression, the canonical-contig filter, the cell-type name columns
+  (`add_cell_type_names()`, from `metadata/cell_type_labels.tsv`), and the sort → bgzip → tabix
+  write. These files are read **by column position** by results-api and by the BigQuery loader,
+  so a change to `OPEN_CHROMATIN_COLUMNS` or the variant-effect columns is a new `LAYOUT`: it
+  is staged beside the served files, never over them, and the API schema, the loader's column
+  list and the table schema move in the same change. A
   peak munge that stages re-exports `sumstat_utils.upload_to_gcs` rather than restating it,
   because that half really is identical. Staging itself is not universal here: some of these
   leave the upload to their `.sh` wrapper and have no `--stage` at all, so read the script's

@@ -51,9 +51,11 @@ INPUT 4 — cell-type metadata  (--cell-metadata, OPTIONAL)
 
 Genome build: hg38 (per the paper and the epic design) — NO liftOver.
 
-OUTPUT — canonical `open_chromatin` long TSV, 18 columns IN THIS ORDER (tab-separated):
+OUTPUT — canonical `open_chromatin` long TSV, the columns of `peak_utils.OPEN_CHROMATIN_COLUMNS`
+IN THAT ORDER (tab-separated):
   chrom, start, end, peak_id, dataset, cell_type, tissue, life_stage, condition, assay,
-  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version
+  score, score_type, n_cells, cell_ontology_id, uberon_id, target_gene, target_gene_id, version,
+  cell_type_name, cell_type_context
 The header's first token is written as `#chrom` (comment-prefixed) following this repo's
 convention (cf. munge_hpa.py `#dataset`, sumstats `#chr`): it makes the header a tabix meta
 line so `tabix -p bed` skips it while the logical column name stays `chrom`.
@@ -78,12 +80,16 @@ Field rules for Catlas (see task genetics-results-suite-bzl.15):
                    built-in UBERON table; empty for unknown/unmapped tissues.
   target_gene(_id) from --ccre-gene-links when present, else empty.
   version          "2021".
+  cell_type_name, cell_type_context
+                   readable name of `cell_type` and the tissue sampled, joined from
+                   metadata/cell_type_labels.tsv on (resource, cell_type); NA for a label the
+                   table does not list.
 
 MEMORY-BOUNDED FULL RUN (built in — no external driver needed):
   The full atlas is a ~1.2M-cCRE x 222-cell-type matrix; a single dense in-RAM unpivot is ~266M
   rows and OOMs a 31GB box. The normal matrix path instead processes the cell-type COLUMNS in
   --col-batch-size batches (default 25): each batch reads only its columns, melts+build_output's,
-  and streams its 18-col body rows to an on-disk temp (--tmpdir); after all batches the concatenated
+  and streams its body rows to an on-disk temp (--tmpdir); after all batches the concatenated
   body is header-prepended, externally sorted (LC_ALL=C sort -k1,1 -k2,2n, scratch in --tmpdir),
   bgzipped and tabix-indexed once. Output is content-identical to a single-shot run (rows differ
   only in pre-sort order, which the sort fixes). So a full 222-cell-type run is ONE command:
@@ -299,10 +305,10 @@ def load_matrix(args: argparse.Namespace) -> pl.DataFrame:
 
 def build_matrix_batched(args: argparse.Namespace, output_path: str) -> int:
     """Memory-bounded matrix transform: process the cell-type COLUMNS in --col-batch-size batches,
-    melting+building each batch and streaming its 18-col body rows to an on-disk temp, then externally
+    melting+building each batch and streaming its body rows to an on-disk temp, then externally
     sort -> bgzip -> tabix once. Avoids the dense (n_cCRE x n_cell_type) in-RAM unpivot that OOMs on a
     full 222-cell-type matrix. build_output (tissue/uberon/life_stage derivation, gene links, metadata,
-    canonical 18-col order) is reused UNCHANGED per batch, so output content matches a single-shot run
+    canonical column order) is reused UNCHANGED per batch, so output content matches a single-shot run
     (rows differ only in pre-sort order, which the external sort fixes)."""
     header_cols = pl.read_csv(args.ccre_matrix, separator="\t", n_rows=0).columns
     coord_cols = [args.id_col] if args.id_col else [args.chrom_col, args.start_col, args.end_col]
@@ -391,13 +397,13 @@ def derive_tissue_map(cell_types: list[str], args: argparse.Namespace) -> pl.Dat
 
 
 def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    """Assemble the 18 canonical columns in order from the long (cCRE, cell_type) table."""
+    """Assemble the canonical columns in order from the long (cCRE, cell_type) table."""
     # per-cell-type tissue + uberon (body-wide atlas: tissue is not a constant)
     tissue_map = derive_tissue_map(long["cell_type"].unique().to_list(), args)
     df = long.join(tissue_map, on="cell_type", how="left")
     # load_matrix always emits a "score" column (null for presence matrices), so no fallback needed
     return build_matrix_output(
-        df, args,
+        df, args, RESOURCE,
         dataset=DATASET, condition=CONDITION, assay=ASSAY, score_type=args.score_type,
         cell_ontology_id=None, version=VERSION,
     )

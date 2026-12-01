@@ -30,12 +30,23 @@ from sumstat_utils import upload_to_gcs  # noqa: F401  re-exported: peak munges 
 # the autosomes plus whatever CHROM_CODES codes; 25 is absent because nothing maps to it
 CANONICAL_CHROMS = frozenset(str(c) for c in range(1, 23)) | frozenset(CHROM_CODES.values())
 
+# the readable name of a row's `cell_type` and the tissue it was sampled from, read from
+# metadata/cell_type_labels.tsv. They close every open_chromatin and variant_effect product so
+# the columns before them keep their positions; `cell_type` itself stays the source's label
+CELL_TYPE_NAME_COLUMNS = ["cell_type_name", "cell_type_context"]
+CELL_TYPE_LABELS = Path(__file__).resolve().parent.parent / "metadata" / "cell_type_labels.tsv"
+
 # the open_chromatin table's columns, in the order every product of it is written
 OPEN_CHROMATIN_COLUMNS = [
     "chrom", "start", "end", "peak_id", "dataset", "cell_type", "tissue", "life_stage",
     "condition", "assay", "score", "score_type", "n_cells", "cell_ontology_id",
-    "uberon_id", "target_gene", "target_gene_id", "version",
+    "uberon_id", "target_gene", "target_gene_id", "version", *CELL_TYPE_NAME_COLUMNS,
 ]
+
+# the segment of the staging path that names the column layout. The API and the BigQuery loader
+# both read these files by column position, so a file in a new layout cannot be staged over the
+# one being served: it goes beside it, and the consumers move to it together
+LAYOUT = "v2"
 
 # "chr1:1000-2000", "chr1-1000-2000", "chr1_1000_2000"; the "chr" prefix is optional, so ids like
 # "1:1000-2000" are not dropped
@@ -45,9 +56,38 @@ _INTERVAL_ID_RE = re.compile(r"^(?:chr)?([^:_\-]+)[:_\-](\d+)[_\-](\d+)$")
 def open_chromatin_gcs_paths(resource: str, dataset: str) -> tuple[str, str]:
     """(finngen, daly) staging destinations of an open_chromatin product."""
     return (
-        f"gs://finngen-commons/results_api_data/open_chromatin/{resource}/{dataset}.tsv.gz",
-        f"gs://daly-genetics-results/open_chromatin/{resource}/{dataset}.tsv.gz",
+        f"gs://finngen-commons/results_api_data/open_chromatin/{resource}/{LAYOUT}/{dataset}.tsv.gz",
+        f"gs://daly-genetics-results/open_chromatin/{resource}/{LAYOUT}/{dataset}.tsv.gz",
     )
+
+
+def cell_type_names(resource: str, labels_path: str | Path = CELL_TYPE_LABELS) -> pl.DataFrame:
+    """One resource's rows of the cell-type label table as `cell_type` plus the two name columns.
+
+    Empty for a resource the table has no rows for, which is most of them: a label is listed only
+    where it is a cluster number or an abbreviation that someone has read a name for.
+    """
+    labels = pl.read_csv(labels_path, separator="\t", infer_schema_length=0).filter(pl.col("resource") == resource)
+    repeated = labels.filter(pl.col("cell_type").is_duplicated())["cell_type"].unique().to_list()
+    if repeated:
+        # a repeated label would multiply every row carrying it in the join below
+        raise ValueError(f"{labels_path} lists {sorted(repeated)} more than once for {resource}")
+    return labels.select(
+        "cell_type",
+        pl.col("name").alias(CELL_TYPE_NAME_COLUMNS[0]),
+        pl.col("context").alias(CELL_TYPE_NAME_COLUMNS[1]),
+    )
+
+
+def add_cell_type_names(df, resource: str, labels_path: str | Path = CELL_TYPE_LABELS):
+    """Append `cell_type_name` / `cell_type_context` to a frame (eager or lazy) carrying `cell_type`.
+
+    A label with no row in the table, and a row with no `cell_type` at all, gets null in both.
+    """
+    names = cell_type_names(resource, labels_path)
+    if isinstance(df, pl.LazyFrame):
+        names = names.lazy()
+    return df.join(names, on="cell_type", how="left", maintain_order="left")
 
 
 class TabixIndex(NamedTuple):
@@ -159,10 +199,11 @@ def load_gene_links(path: str, args: argparse.Namespace) -> pl.DataFrame:
     )
 
 
-def build_matrix_output(long: pl.DataFrame, args: argparse.Namespace, **constants) -> pl.DataFrame:
+def build_matrix_output(long: pl.DataFrame, args: argparse.Namespace, resource: str, **constants) -> pl.DataFrame:
     """Assemble the open_chromatin columns of a cCRE-by-cell-type matrix munge from its long
     (cCRE, cell_type) table: `peak_id`, the gene links of `args.ccre_gene_links`, `n_cells` from
-    `args.cell_metadata`, then one column per entry of `constants` (None for an all-null column).
+    `args.cell_metadata`, the cell-type names of `resource`, then one column per entry of
+    `constants` (None for an all-null column).
 
     Every other output column, `score` included, has to be on `long` already.
     """
@@ -191,7 +232,7 @@ def build_matrix_output(long: pl.DataFrame, args: argparse.Namespace, **constant
         (pl.lit(None, dtype=pl.Utf8) if value is None else pl.lit(value)).alias(name)
         for name, value in constants.items()
     )
-    return df.select(OPEN_CHROMATIN_COLUMNS)
+    return add_cell_type_names(df, resource).select(OPEN_CHROMATIN_COLUMNS)
 
 
 def blank_to_null(df: pl.DataFrame, columns: list[str] | None = None) -> pl.DataFrame:
@@ -404,9 +445,10 @@ def write_and_check_sample(out: pl.DataFrame, out_path: str, tbl_width_chars: in
 
     with gzip.open(out_path, "rt") as fh:
         body_lines = [ln for ln in fh if not ln.startswith("#")]
-    assert all(len(ln.rstrip("\n").split("\t")) == 18 for ln in body_lines), "not 18 columns"
+    n_cols = len(OPEN_CHROMATIN_COLUMNS)
+    assert all(len(ln.rstrip("\n").split("\t")) == n_cols for ln in body_lines), f"not {n_cols} columns"
     assert any("\tNA\t" in ln or ln.rstrip("\n").endswith("\tNA") for ln in body_lines), "no NA emitted"
-    print(f"  empty cells rendered as NA, 18 columns per row: OK ({len(body_lines)} rows)")
+    print(f"  empty cells rendered as NA, {n_cols} columns per row: OK ({len(body_lines)} rows)")
 
     # the symbols-without-ids cCRE serializes target_gene_id as the literal NA (not "" or ",")
     na_fields = next(ln.rstrip("\n").split("\t") for ln in body_lines if "1-100100-100600" in ln)
