@@ -46,6 +46,7 @@ python3 munge_exome_variant_counts.py --dataset BipEx2 \
 # --- IBD exome (old dataset) gene + variant ---
 python3 munge_ibd_exome.py \
 	--gene-input /mnt/disks/data/IBD/IBD_gene_results.tsv.bgz \
+	--n-cases 86213 44131 32748 \
 	--variant-input /mnt/disks/data/IBD/IBD_variant_results.tsv.bgz \
 	--output-dir $GCS/ibd \
 	--per-trait-dir $GCS/ibd/gene_burden_per_trait

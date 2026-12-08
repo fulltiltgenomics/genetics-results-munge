@@ -51,6 +51,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gene-input", help="Path to IBD_gene_results.tsv.bgz")
     parser.add_argument("--variant-input", help="Path to IBD_variant_results.tsv.bgz")
+    parser.add_argument("--n-cases", nargs=3, type=int, metavar=tuple(GROUPS),
+                        help="Study-level number of cases per group; required with --gene-input")
     parser.add_argument("--gencode", default="/mnt/disks/data/gencode.v45.annotation.genes.tsv",
                         help="Path to gencode annotation genes TSV (default: v45)")
     parser.add_argument("--output-dir", help="Output directory (default: same as input)")
@@ -63,7 +65,7 @@ def read_gene_results(path: str) -> pl.DataFrame:
     """Read IBD gene burden results."""
     float_cols = {col for cls in GENE_ANNOTATION_CLASSES
                   for col in [cls["p_col"], cls["beta_col"], cls["het_p_col"]]}
-    float_cols.update({"n_cases", "n_controls", "variant_p_meta", "variant_beta_meta",
+    float_cols.update({"n_controls", "variant_p_meta", "variant_beta_meta",
                         "variant_af_case", "variant_af_ctrl", "variant_het_p_meta"})
     return pl.read_csv(
         path, separator="\t", null_values=["NA", ""],
@@ -77,7 +79,7 @@ def melt_gene_to_long(df: pl.DataFrame, group: str) -> pl.DataFrame:
     frames = []
     for cls in GENE_ANNOTATION_CLASSES:
         sub = df.select(
-            "gene_id", "n_cases", "n_controls",
+            "gene_id", "n_controls",
             pl.col(cls["p_col"]).alias("pvalue"),
             pl.col(cls["beta_col"]).alias("beta_raw"),
             pl.col(cls["het_p_col"]).alias("het_p"),
@@ -127,7 +129,7 @@ def compute_gene_stats(df: pl.DataFrame) -> pl.DataFrame:
     return df
 
 
-def build_gene_output(df: pl.DataFrame, gencode: pl.DataFrame, group: str) -> pl.DataFrame:
+def build_gene_output(df: pl.DataFrame, gencode: pl.DataFrame, group: str, n_cases: int) -> pl.DataFrame:
     """Join with gencode and build final gene output DataFrame."""
     n_before = df.height
     df = df.join(gencode, left_on="gene_id", right_on="gene_id_base", how="inner")
@@ -151,7 +153,9 @@ def build_gene_output(df: pl.DataFrame, gencode: pl.DataFrame, group: str) -> pl
         "se",
         pl.lit(None, dtype=pl.Utf8).alias("total_variants"),
         pl.lit(None, dtype=pl.Utf8).alias("total_variants_pheno"),
-        pl.col("n_cases").cast(pl.Int64),
+        # the source's n_cases column is not a case count: it is cases plus controls summed
+        # over the cohorts that tested the gene, so the study-level count is written instead
+        pl.lit(n_cases, dtype=pl.Int64).alias("n_cases"),
         pl.col("n_controls").cast(pl.Int64),
         pl.lit(group).alias("trait_original"),
         pl.lit("NA").alias("flags"),
@@ -161,7 +165,7 @@ def build_gene_output(df: pl.DataFrame, gencode: pl.DataFrame, group: str) -> pl
 
 
 def process_gene_results(gene_path: str, gencode: pl.DataFrame, output_dir: str,
-                         per_trait_dir: str | None = None) -> None:
+                         n_cases: dict[str, int], per_trait_dir: str | None = None) -> None:
     """Process gene burden results for all disease groups."""
     print(f"Reading gene results from {gene_path}...")
     gene_df = read_gene_results(gene_path)
@@ -174,7 +178,7 @@ def process_gene_results(gene_path: str, gencode: pl.DataFrame, output_dir: str,
 
         long = compute_gene_stats(long)
 
-        out = build_gene_output(long, gencode, group)
+        out = build_gene_output(long, gencode, group, n_cases[group])
         print(f"  {out.height} total output rows")
 
         write_exome_output(out, f"{output_dir}/IBD_exome_{group}_gene_results.munged.tsv.gz",
@@ -316,10 +320,13 @@ def compute_variant_stats(df: pl.DataFrame) -> pl.DataFrame:
 
 def main():
     args = parse_args()
+    if args.gene_input and not args.n_cases:
+        raise SystemExit("--n-cases is required with --gene-input")
+    n_cases = dict(zip(GROUPS, args.n_cases or []))
     run_gene_and_variant_munge(
         args,
         lambda path, gencode, output_dir: process_gene_results(
-            path, gencode, output_dir, args.per_trait_dir),
+            path, gencode, output_dir, n_cases, args.per_trait_dir),
         process_variant_results,
     )
 
