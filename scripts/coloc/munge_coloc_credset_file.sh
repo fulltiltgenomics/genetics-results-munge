@@ -56,5 +56,6 @@ END {
     exit has_error
 }' $output_file
 
-time sort -T . -k6,6g -k7,7g -k8,8 -k9,9 -k3,3 $output_file | bgzip -@4 > $output_file.gz
+# byte order, which is what the API merges these files by: gene names mix upper and lower case
+time LC_ALL=C sort -T . -k6,6g -k7,7g -k8,8 -k9,9 -k3,3 $output_file | bgzip -@4 > $output_file.gz
 time tabix -s 6 -b 7 -e 7 $output_file.gz

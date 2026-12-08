@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -8,10 +9,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sumstat_utils import chrom_code_expr  # noqa: E402
 
 from munge_coloc_file import FINNGEN_DATASETS, QUANT_DATA_TYPE
+from munge_coloc_file_map_traits import GENE_ID_DATA_TYPES, _build_lookups
 
 # R14 coloc credible set munging.
 # Input columns: trait region rsid cs low_purity p beta se mlogp cs_specific_prob dataset tissue quant
 # dataset/tissue/quant are now explicit columns (in R13 they were packed into one string).
+#
+# `trait` is the gene name for the rows the colocalization file names by gene (every eQTL
+# Catalogue row, and the eQTL and sQTL rows of the other datasets), from the same lookups as
+# munge_coloc_file_map_traits.py, so the two files agree on `trait`. `trait_original` keeps
+# the raw id and is what the two files are joined on.
 
 # FinnLiver is FinnGen-internal but a multi-quant molecular QTL, so its trait_original
 # also gets the quant suffix (like eQTL Catalogue traits)
@@ -22,6 +29,9 @@ finngen_cell_type_map = {k: v[1] for k, v in FINNGEN_DATASETS.items()}
 
 
 def main(filename, eqtl_cat_metadata_filename, output_filename):
+    pheno_dir = os.path.join(os.path.dirname(os.path.abspath(eqtl_cat_metadata_filename)), "metadata")
+    pheno_lookup, gene_lookup = (df.lazy() for df in _build_lookups(pheno_dir))
+
     # catalogue metadata: (study_label, sample_group, quant_method) -> (dataset_id, cell_type)
     # cell_type = tissue_label|condition_label with spaces replaced by underscores
     meta = (
@@ -72,8 +82,12 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
             pl.col("rsid").str.split("_").list.get(3).alias("alt"),
             pl.col("quant").replace_strict(QUANT_DATA_TYPE, default=None).alias("data_type"),
             pl.col("dataset").is_in(list(FINNGEN_DATASETS.keys())).alias("_is_finngen"),
+            # bare gene id from an ENSG-prefixed trait (ge/exon/txrev/majiq)
+            pl.col("trait").str.extract(r"^(ENSG\d+)").alias("_gene_key"),
         )
         .join(meta, on=["dataset", "tissue", "quant"], how="left")
+        .join(pheno_lookup, left_on="trait", right_on="phenotype_id", how="left")
+        .join(gene_lookup, left_on="_gene_key", right_on="gene_key", how="left")
         .with_columns(
             pl.col("beta").map_elements(lambda x: f"{x:.3e}", return_dtype=pl.Utf8).alias("beta"),
             pl.col("se").map_elements(lambda x: f"{x:.3e}", return_dtype=pl.Utf8).alias("se"),
@@ -91,6 +105,13 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
             .then(pl.concat_str(pl.col("trait"), pl.col("quant"), separator="|"))
             .otherwise(pl.col("trait"))
             .alias("trait_original"),
+        )
+        .with_columns(
+            # mapped gene name; the raw trait is kept where nothing maps
+            pl.when(~pl.col("_is_finngen") | pl.col("data_type").is_in(GENE_ID_DATA_TYPES))
+            .then(pl.coalesce(pl.col("gene_by_pheno"), pl.col("gene_by_id"), pl.col("trait")))
+            .otherwise(pl.col("trait"))
+            .alias("trait"),
         )
     )
 
