@@ -127,6 +127,12 @@ gcloud storage cp finngen_r14_colocQC.munged.tsv.gz{,.tbi}        gs://finngen-c
     cs1_size, cs2_size, cs_overlap, topInOverlap`
 - `data_type` populated for all rows; `cell_type` populated for QTL rows and `NA`/
   empty for GWAS rows.
-- QTL `trait`/`trait2` are gene names (not raw `ENSG…`/`ENST…`/cluster IDs); with the
-  INTERVAL sQTL metadata staged (see above) there are 0 unmapped QTL trait2 values.
+- In the QC file, eQTL and sQTL `trait2` values are gene names (not raw `ENSG…`/`ENST…`/
+  cluster IDs), for the eQTL Catalogue datasets and for FinnGen snRNAseq and FinnLiver alike;
+  with the INTERVAL sQTL metadata staged (see above) there are 0 unmapped eQTL Catalogue
+  trait2 values. Check the non-catalogue ones too:
+  `zcat <QC munged> | awk -F'\t' '$2=="FinnGen_snRNAseq"||$2=="FinnLiver"' | cut -f2,7 | grep -c 'ENS[GT]'`
+  counts the ids the Ensembl 105 metadata does not know. The credible-set file names the
+  same rows by gene, from the same lookups, so `trait` agrees between the two files; they are
+  joined on `trait_original`, which keeps the raw id.
 - `tabix` indexes built (`.tbi` present for both files).
