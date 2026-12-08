@@ -4,15 +4,16 @@ set -euxo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [ $# -ne 3 ]; then
-    echo "Usage: $0 <filename> <eqtl_cat_metadata_filename> <output_filename>"
+if [ $# -ne 4 ]; then
+    echo "Usage: $0 <filename> <eqtl_cat_metadata_filename> <output_filename> <gencode.v32.annotation.genes.tsv>"
     exit 1
 fi
 filename=$1
 eqtl_cat_metadata_filename=$2
 output_file=$3
+gene_table=$4
 
-time python3 "${SCRIPT_DIR}/munge_coloc_credset_file.py" $filename $eqtl_cat_metadata_filename $output_file
+time python3 "${SCRIPT_DIR}/munge_coloc_credset_file.py" $filename $eqtl_cat_metadata_filename $output_file "$gene_table"
 
 # check that there is no missing data
 time awk '

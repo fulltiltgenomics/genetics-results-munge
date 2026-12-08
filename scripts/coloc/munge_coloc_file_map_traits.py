@@ -40,6 +40,21 @@ LEADING_COLS = [
 # non-catalogue data types whose trait is an Ensembl gene, transcript or txrev id
 GENE_ID_DATA_TYPES = ["eQTL", "sQTL"]
 
+# datasets whose genes are named from their own annotation, passed as a GENCODE gene table, not
+# from the eQTL Catalogue's Ensembl 105: FinnGen snRNAseq is quantified on GENCODE v32 (the 10x
+# GRCh38-2020-A reference), which is also how its credible sets and its single-cell coloc files
+# name genes, so one gene has one name across them
+GENE_TABLE_DATASETS = ["FinnGen_snRNAseq"]
+
+
+def read_gene_table(path):
+    """gencode.vNN.annotation.genes.tsv -> (gene_key, gene_by_table), gene_key without version"""
+    return (
+        pl.read_csv(path, separator="\t", infer_schema_length=0)
+        .select(pl.col("gene_id").str.replace(r"\..*$", "").alias("gene_key"), pl.col("gene_name").alias("gene_by_table"))
+        .unique(subset="gene_key")
+    )
+
 
 def _build_lookups(pheno_dir):
     files = glob.glob(os.path.join(pheno_dir, "*_phenotype_metadata.tsv.gz"))
@@ -68,7 +83,7 @@ def _build_lookups(pheno_dir):
     return pheno_lookup, gene_lookup
 
 
-def main(filename, eqtl_cat_metadata_filename, output_filename):
+def main(filename, eqtl_cat_metadata_filename, output_filename, gene_table_filename):
     meta_dir = os.path.dirname(os.path.abspath(eqtl_cat_metadata_filename))
     pheno_dir = os.path.join(meta_dir, "metadata")
     pheno_lookup, gene_lookup = _build_lookups(pheno_dir)
@@ -98,25 +113,31 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
         )
         .join(pheno_lookup, left_on="trait2", right_on="phenotype_id", how="left")
         .join(gene_lookup, left_on="_gene_key", right_on="gene_key", how="left")
+        .join(read_gene_table(gene_table_filename), left_on="_gene_key", right_on="gene_key", how="left")
         .with_columns(
             pl.when(is_cat)
             .then(pl.concat_str(pl.col("trait2"), pl.col("_quant2"), separator="|"))
             .otherwise(pl.col("trait2"))
             .alias("trait2_original"),
             # mapped gene name; the raw trait is kept where nothing maps
-            pl.when(names_gene)
+            pl.when(pl.col("dataset2").is_in(GENE_TABLE_DATASETS) & pl.col("data_type2").is_in(GENE_ID_DATA_TYPES))
+            .then(pl.coalesce(pl.col("gene_by_table"), pl.col("trait2")))
+            .when(names_gene)
             .then(pl.coalesce(pl.col("gene_by_pheno"), pl.col("gene_by_id"), pl.col("trait2")))
             .otherwise(pl.col("trait2"))
             .alias("trait2"),
         )
     )
 
-    rest = [c for c in data.columns if c not in LEADING_COLS and not c.startswith("_") and c not in ("gene_by_pheno", "gene_by_id")]
+    rest = [c for c in data.columns if c not in LEADING_COLS and not c.startswith("_") and c not in ("gene_by_pheno", "gene_by_id", "gene_by_table")]
     data.select(LEADING_COLS + rest).write_csv(output_filename, separator="\t", null_value="NA")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        print("Usage: python3 munge_coloc_file_map_traits.py <filename> <eqtl_cat_metadata_filename> <output_filename>")
+    if len(sys.argv) != 5:
+        print(
+            "Usage: python3 munge_coloc_file_map_traits.py <filename> <eqtl_cat_metadata_filename> <output_filename> "
+            "<gencode.v32.annotation.genes.tsv>"
+        )
         sys.exit(1)
-    main(sys.argv[1], sys.argv[2], sys.argv[3])
+    main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])

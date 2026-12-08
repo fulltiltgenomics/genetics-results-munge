@@ -4,13 +4,14 @@ set -euxo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [ $# -ne 3 ]; then
-    echo "Usage: $0 <filename> <eqtl_cat_metadata_filename> <output_filename>"
+if [ $# -ne 4 ]; then
+    echo "Usage: $0 <filename> <eqtl_cat_metadata_filename> <output_filename> <gencode.v32.annotation.genes.tsv>"
     exit 1
 fi
 filename=$1
 eqtl_cat_metadata_filename=$2
 output_file=$3
+gene_table=$4
 
 intermediate="${output_file%.tsv}.intermediate.tsv"
 
@@ -49,7 +50,7 @@ END {
 }' "$intermediate"
 
 # pass 2: split trait into trait/trait_original and map eQTL Catalogue trait2 to gene names
-time python3 "${SCRIPT_DIR}/munge_coloc_file_map_traits.py" "$intermediate" "$eqtl_cat_metadata_filename" "$output_file"
+time python3 "${SCRIPT_DIR}/munge_coloc_file_map_traits.py" "$intermediate" "$eqtl_cat_metadata_filename" "$output_file" "$gene_table"
 
 # final schema column positions: 19=chr, 20=region_start_min, 21=region_end_max, 5=trait1, 7=trait2
 time sort -T . -k19,19g -k20,20g -k21,21g -k5,5 -k7,7 "$output_file" | bgzip -@4 > "$output_file.gz"

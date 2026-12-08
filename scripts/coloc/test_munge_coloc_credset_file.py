@@ -7,6 +7,17 @@ import polars as pl
 from munge_coloc_credset_file import main
 
 
+def _gene_table(tmp_path):
+    """GENCODE v32-style table: the snRNAseq genes are named from it, under names that differ
+    from the eQTL Catalogue's so the test can tell which annotation named them"""
+    path = tmp_path / "gencode.genes.tsv"
+    pl.DataFrame(
+        {"gene_id": ["ENSG03.9"], "chrom": ["1"], "gene_start": ["1"], "gene_end": ["2"], "gene_strand": ["+"],
+         "gene_name": ["NADK_v32"], "gene_type": ["protein_coding"]}
+    ).write_csv(path, separator="\t")
+    return path
+
+
 def _munged(tmp_path, rows):
     """Munge one credible set variant per (dataset, tissue, quant, trait)."""
     (tmp_path / "metadata").mkdir()
@@ -51,7 +62,7 @@ def _munged(tmp_path, rows):
         }
     ).write_csv(raw, separator="\t", null_value="NA")
     out = tmp_path / "out.tsv"
-    main(str(raw), str(meta), str(out))
+    main(str(raw), str(meta), str(out), str(_gene_table(tmp_path)))
     df = pl.read_csv(out, separator="\t", null_values=["NA"])
     return sorted(zip(df["#dataset"], df["trait"], df["trait_original"]))
 
@@ -61,12 +72,12 @@ def test_expression_traits_become_gene_names_and_keep_the_raw_original(tmp_path)
         tmp_path,
         [
             ("GTEx", "liver", "ge", "ENSG01"),  # catalogue: quant suffix on the original
-            ("FIN-SingleCell-b1", "NA", "ge", "ENSG03.5"),  # versioned gene id, known only by gene
+            ("FIN-SingleCell-b1", "NA", "ge", "ENSG03.5"),  # named from the gene table, version ignored
             ("FinnLiver", "NA", "txrev", "ENSG02.grp_1.contained.ENST0002"),
             ("FinnLiver", "NA", "leafcutter", "ENSG02:s:1"),  # gene-id prefix
         ],
     ) == [
-        ("FinnGen_snRNAseq", "NADK", "ENSG03.5"),
+        ("FinnGen_snRNAseq", "NADK_v32", "ENSG03.5"),
         ("FinnLiver", "PARK7", "ENSG02.grp_1.contained.ENST0002|txrev"),
         ("FinnLiver", "PARK7", "ENSG02:s:1|leafcutter"),
         ("QTD1", "IL23R", "ENSG01|ge"),

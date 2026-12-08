@@ -57,13 +57,50 @@ cluster ids), and all eQTL Catalogue `trait2` values are mapped (0 unmapped). To
 refresh in a future release, re-download from that Zenodo record into the metadata
 dir under the same naming and rerun the QC munge.
 
-## Separate FinnGen QTL coloc files — leave as-is
+## FinnGen single-cell coloc files (R12 and Kanta)
 
 The output bucket also has `FinnGen-R12.eQTL.*`, `FinnGen-KANTA.eQTL.*`,
-`FinnGen-R12.caQTL.*`, `FinnGen-KANTA.caQTL.*` munged files. These come from separate
-R12/R13-era QTL coloc runs and have no R14 equivalent (single-cell / FinnLiver are
-folded into the combined R14 files). **Do not regenerate, delete, or touch their API
-profile entries.** Only the two combined files above are updated.
+`FinnGen-R12.caQTL.*`, `FinnGen-KANTA.caQTL.*` munged files: FinnGen R12 and Kanta GWAS
+against the per-cell-type FinnGen snRNAseq eQTLs and ATACseq caQTLs of the KCO multiome
+release. R14 has no equivalent: its snRNAseq colocalization is one PBMC pseudobulk, and it has
+no caQTL or Kanta pairs. They have a layout of their own and their own scripts:
+
+| input | path |
+|---|---|
+| pairs (QC) | `gs://finngen-production-library-green/omics/singlecell/batch1_5_2025_12_15/susie_coloc/FinnGen-{R12,KANTA}.{eQTL,caQTL}.colocQC.tsv.gz` |
+| QTL credible sets | `.../batch1_5_2025_12_15/{gex_results/saige_qtl,atac_results/tensorqtl}/susie/*.SUSIE.snp.bgz` |
+| R12 GWAS credible sets | `gs://finngen-public-data-r12/finemap/summary/finngen_R12_{trait}.SUSIE.snp.filter.tsv` |
+| Kanta GWAS credible sets | `gs://finngen-production-library-green/lab_values/gwas_release_2025_3_10/finemap/summary/{trait}.SUSIE.snp.filter.tsv` |
+| gene names | `gencode.v32.annotation.genes.tsv` (the release was quantified on GENCODE v32) |
+
+The release ships the pairs but not the pipeline's credible-set export, so the credible-set
+files are rebuilt from the fine-mapping: the good-purity credible sets the QC files name, with
+their SuSiE variants. The SuSiE snp files hold every variant of every region (~300 GB eQTL,
+~180 GB caQTL); `extract_singlecell_susie_cs.sh` reads them one at a time and keeps the
+good-purity credible-set variants, which takes a couple of hours on four cores.
+
+```bash
+RUN=/mnt/disks/data/coloc_singlecell && mkdir -p "$RUN" && cd "$RUN"
+REL=gs://finngen-production-library-green/omics/singlecell/batch1_5_2025_12_15
+G=/mnt/disks/data/gencode.v32.annotation.genes.tsv
+gcloud storage cp "$REL/susie_coloc/*" src/
+"$SCRIPTS/extract_singlecell_susie_cs.sh" "$REL/gex_results/saige_qtl/susie/*.SUSIE.snp.bgz" eqtl_susie_cs.tsv.gz
+"$SCRIPTS/extract_singlecell_susie_cs.sh" "$REL/atac_results/tensorqtl/susie/*.SUSIE.snp.bgz" caqtl_susie_cs.tsv.gz
+# the GWAS traits the pairs name, good-purity side only; then fetch their *.SUSIE.snp.filter.tsv
+# into gwas_R12/ and gwas_KANTA/ from the paths in the table above
+for t in R12 KANTA; do
+  zcat src/FinnGen-$t.*.colocQC.tsv.gz | awk -F'\t' '$1!="dataset1" && $17=="0"{print $3}' | sort -u > traits_$t.txt
+done
+for t in R12 KANTA; do for m in eQTL caQTL; do
+  "$SCRIPTS/munge_singlecell_coloc.sh" src/FinnGen-$t.$m.colocQC.tsv.gz ${m,,}_susie_cs.tsv.gz \
+    "gwas_$t/<file name with {trait}>" "$G" FinnGen-$t.$m
+done; done
+```
+
+A GWAS trait with no SuSiE file is reported and its pairs and credible sets are left out; so is a
+QTL credible set the release names but its SuSiE output lacks. For batch 1-5 that is the six R12
+dental endpoints, whose fine-mapping is not in the public R12 release, and 45 Kanta caQTL sets on
+chr1 peaks between 120.7 and 144.1 Mb (85 pairs, none of which passed into the files served before).
 
 ## Memory and disk
 
@@ -85,6 +122,7 @@ profile entries.** Only the two combined files above are updated.
 RUN=/mnt/disks/data/coloc_r14_run        # roomy scratch dir
 mkdir -p "$RUN" && cd "$RUN"
 META=/mnt/disks/data/eqtl_catalogue_r8_beta/dataset_metadata_r7_r8_merged.tsv
+G=/mnt/disks/data/gencode.v32.annotation.genes.tsv  # names FinnGen snRNAseq genes, see below
 SCRIPTS=/home/jkarjala/suite/genetics-results-munge/scripts/coloc
 
 # fetch inputs locally
@@ -93,16 +131,21 @@ gcloud storage cp gs://finngen-production-library-green/finngen_R14/finngen_R14_
 
 # credible sets  -> finngen_r14_coloc.credsets.munged.tsv.gz (+ .tbi)
 zcat coloc.credsets.tsv.gz > coloc.credsets.tsv
-"$SCRIPTS/munge_coloc_credset_file.sh" coloc.credsets.tsv "$META" finngen_r14_coloc.credsets.munged.tsv
+"$SCRIPTS/munge_coloc_credset_file.sh" coloc.credsets.tsv "$META" finngen_r14_coloc.credsets.munged.tsv "$G"
 
 # QC / H4       -> finngen_r14_colocQC.munged.tsv.gz (+ .tbi)
 zcat colocQC.tsv.gz > colocQC.tsv
-"$SCRIPTS/munge_coloc_file.sh" colocQC.tsv "$META" finngen_r14_colocQC.munged.tsv
+"$SCRIPTS/munge_coloc_file.sh" colocQC.tsv "$META" finngen_r14_colocQC.munged.tsv "$G"
 ```
 
 The wrappers run the python munge, an awk NA-completeness check on required columns,
 then sort + bgzip + tabix. The QC wrapper also runs the trait gene-name mapping pass
 and writes the final `finngen_r14_colocQC.munged.tsv.gz`.
+
+Genes are named from the eQTL Catalogue's Ensembl 105 metadata, except FinnGen snRNAseq,
+which is named from the GENCODE v32 table: that is the annotation the single-cell data were
+quantified on and the one its credible sets and single-cell coloc files use, so a gene has one
+name across them (Ensembl 105 renames some, e.g. ACPP to ACP3).
 
 ## Upload (only when validated)
 

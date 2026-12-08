@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sumstat_utils import chrom_code_expr  # noqa: E402
 
 from munge_coloc_file import FINNGEN_DATASETS, QUANT_DATA_TYPE
-from munge_coloc_file_map_traits import GENE_ID_DATA_TYPES, _build_lookups
+from munge_coloc_file_map_traits import GENE_ID_DATA_TYPES, GENE_TABLE_DATASETS, _build_lookups, read_gene_table
 
 # R14 coloc credible set munging.
 # Input columns: trait region rsid cs low_purity p beta se mlogp cs_specific_prob dataset tissue quant
@@ -28,7 +28,7 @@ finngen_name_map = {k: v[0] for k, v in FINNGEN_DATASETS.items()}
 finngen_cell_type_map = {k: v[1] for k, v in FINNGEN_DATASETS.items()}
 
 
-def main(filename, eqtl_cat_metadata_filename, output_filename):
+def main(filename, eqtl_cat_metadata_filename, output_filename, gene_table_filename):
     pheno_dir = os.path.join(os.path.dirname(os.path.abspath(eqtl_cat_metadata_filename)), "metadata")
     pheno_lookup, gene_lookup = (df.lazy() for df in _build_lookups(pheno_dir))
 
@@ -88,6 +88,7 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
         .join(meta, on=["dataset", "tissue", "quant"], how="left")
         .join(pheno_lookup, left_on="trait", right_on="phenotype_id", how="left")
         .join(gene_lookup, left_on="_gene_key", right_on="gene_key", how="left")
+        .join(read_gene_table(gene_table_filename).lazy(), left_on="_gene_key", right_on="gene_key", how="left")
         .with_columns(
             pl.col("beta").map_elements(lambda x: f"{x:.3e}", return_dtype=pl.Utf8).alias("beta"),
             pl.col("se").map_elements(lambda x: f"{x:.3e}", return_dtype=pl.Utf8).alias("se"),
@@ -108,7 +109,9 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
         )
         .with_columns(
             # mapped gene name; the raw trait is kept where nothing maps
-            pl.when(~pl.col("_is_finngen") | pl.col("data_type").is_in(GENE_ID_DATA_TYPES))
+            pl.when(pl.col("#dataset").is_in(GENE_TABLE_DATASETS) & pl.col("data_type").is_in(GENE_ID_DATA_TYPES))
+            .then(pl.coalesce(pl.col("gene_by_table"), pl.col("trait")))
+            .when(~pl.col("_is_finngen") | pl.col("data_type").is_in(GENE_ID_DATA_TYPES))
             .then(pl.coalesce(pl.col("gene_by_pheno"), pl.col("gene_by_id"), pl.col("trait")))
             .otherwise(pl.col("trait"))
             .alias("trait"),
@@ -136,7 +139,10 @@ def main(filename, eqtl_cat_metadata_filename, output_filename):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        print("Usage: python munge_coloc_credset_file.py <filename> <eqtl_cat_metadata_filename> <output_filename>")
+    if len(sys.argv) != 5:
+        print(
+            "Usage: python munge_coloc_credset_file.py <filename> <eqtl_cat_metadata_filename> <output_filename> "
+            "<gencode.v32.annotation.genes.tsv>"
+        )
         sys.exit(1)
-    main(sys.argv[1], sys.argv[2], sys.argv[3])
+    main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])
