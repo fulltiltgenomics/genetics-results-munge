@@ -7,7 +7,13 @@ Source file
 A position-sorted gnomAD sites TSV (bgzip) holding genome and exome rows, tab separated with
 header
 
-    #chr pos ref alt rsids filters AN AF AF_* most_severe gene_most_severe consequences genome_or_exome
+    #chr pos ref alt rsids filters AN AF AF_* most_severe gene_most_severe consequences
+    spliceai_ds_max pangolin_largest_ds genome_or_exome
+
+The two splice predictor columns, and any other column after `consequences`, are carried
+through unread. A variant in both sources keeps the surviving row's values; for these two
+that loses nothing, because gnomAD scores the variant, not the callset (chr21 of v4.1.1:
+428,372 variants in both sources, the pair of scores identical on every one).
 
 `--gnomad` takes that pre-merged file. `--genomes` and `--exomes` instead take one
 position-sorted file per source and merge them by position in-process; `genome_or_exome` is
