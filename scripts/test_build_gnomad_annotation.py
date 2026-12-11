@@ -24,7 +24,8 @@ def row(chrom, pos, ref, alt, an, source, most_severe="intron_variant", gene="GE
     # by default one canonical protein-coding transcript that agrees with the two columns
     transcripts = [tc(gene, most_severe)] if transcripts is None else transcripts
     consequences = transcripts if isinstance(transcripts, str) else json.dumps(transcripts)
-    return [str(chrom), str(pos), ref, alt, "NA", "", str(an), "1.0e-03", most_severe, gene,
+    # a failed filter by default: rows are compared with the output, and an empty one is rewritten
+    return [str(chrom), str(pos), ref, alt, "NA", "AC0", str(an), "1.0e-03", most_severe, gene,
             consequences, source]
 
 
@@ -281,3 +282,11 @@ def test_loser_of_a_genome_exome_pair_is_not_read(tmp_path):
     rows = [row(1, 100, "A", "C", 10, "g"), row(1, 100, "A", "C", 9, "e", transcripts="not json")]
     sites, _ = build_ok(tmp_path, rows)
     assert sites[1:] == [rows[0]]
+
+
+@pytest.mark.parametrize("filters", ["", "NA"])
+def test_passing_site_filters_are_written_as_na(tmp_path, filters):
+    passing, failing = row(1, 100, "A", "C", 10, "g"), row(1, 200, "A", "C", 10, "g")
+    passing[5], failing[5] = filters, "AC0,AS_VQSR"
+    sites, _ = build_ok(tmp_path, [passing, failing])
+    assert [r[5] for r in sites[1:]] == ["NA", "AC0,AS_VQSR"]

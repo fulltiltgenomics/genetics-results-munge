@@ -35,7 +35,7 @@ Format assumptions (checked against the delivered sites file)
 - `rsids` is `NA` or a comma-separated list of rs ids; a few in ten thousand rows carry two;
 - an allele present in both genomes and exomes appears as two rows, one per file, which
   differ in `filters` and may differ in `rsids`;
-- `filters` is empty or a comma-separated subset of `AC0`, `AS_VQSR`, `InbreedingCoeff`;
+- `filters` is `NA` or empty for a passing site, otherwise a comma-separated subset of `AC0`, `AS_VQSR`, `InbreedingCoeff`;
 - contigs are 1-22, X and Y, or already coded 23 and 24; a contig that is still
   non-numeric after the coding is dropped and counted, because results-api would reject
   it anyway. The count includes the header line of every file after the first.

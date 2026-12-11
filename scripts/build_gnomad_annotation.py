@@ -11,7 +11,8 @@ header
     spliceai_ds_max pangolin_largest_ds genome_or_exome
 
 The two splice predictor columns, and any other column after `consequences`, are carried
-through unread. A variant in both sources keeps the surviving row's values; for these two
+through unread. An empty `filters` (a site that passed, in exports that wrote the empty set
+as nothing) is written as `NA`, so no row has an empty field. A variant in both sources keeps the surviving row's values; for these two
 that loses nothing, because gnomAD scores the variant, not the callset (chr21 of v4.1.1:
 428,372 variants in both sources, the pair of scores identical on every one).
 
@@ -196,10 +197,11 @@ class Layout:
             )
         except ValueError as e:
             die(f"{path}: missing column, {e}")
+        self.filters = cols.index(b"filters") if b"filters" in cols else None
         self.columns = cols if self.has_source else cols + [SOURCE_COLUMN]
         # a row is split only this far; the source column always follows, so the last piece
         # of the split is never one of these
-        self.nsplit = max(self.an, self.most_severe, self.gene, self.consequences) + 1
+        self.nsplit = max(self.an, self.most_severe, self.gene, self.consequences, self.filters or 0) + 1
 
 
 class ChromCoder:
@@ -342,6 +344,7 @@ def dedup(lines, layout: Layout, coder: ChromCoder, sites: PartWriter, cons: Par
     """Stream the rows through, writing one row per variant; -> the key of the last one."""
     nsplit, i_an, i_ms, i_gene = layout.nsplit, layout.an, layout.most_severe, layout.gene
     i_cons = layout.consequences
+    i_filters = layout.filters
     picked: dict[bytes, tuple | None] = {}
     tiers = [0] * (len(TIERS) + 1)
     term_changed = gene_changed = 0
@@ -399,6 +402,9 @@ def dedup(lines, layout: Layout, coder: ChromCoder, sites: PartWriter, cons: Par
         for f, line in rows:
             if line[-2] != EXOME and line[-2] != GENOME:
                 die(f"{SOURCE_COLUMN.decode()} is neither g nor e at {where(f)}")
+            if i_filters is not None and not f[i_filters]:
+                f[i_filters] = b"NA"
+                line = TAB.join(f)
             consequences = f[i_cons]
             try:
                 pick = picked[consequences]
