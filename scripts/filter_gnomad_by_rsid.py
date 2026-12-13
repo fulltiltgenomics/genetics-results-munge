@@ -14,7 +14,7 @@ import argparse
 import gzip
 import subprocess
 
-GNOMAD_DEFAULT = "gs://daly-genetics-results/gnomad/gnomad.genomes.exomes.v4.1.1.sites.vep115.canonical.tsv.bgz"
+GNOMAD_DEFAULT = "gs://daly-genetics-results/gnomad/gnomad.genomes.exomes.v4.1.1.sites.vep115.canonical.splice.tsv.bgz"
 
 
 def load_rsids(filepath: str) -> set[str]:

@@ -21,7 +21,7 @@ import polars as pl
 
 # the served gnomAD sites file, as build_gnomad_annotation.py writes it: one row per variant,
 # sex chromosomes coded 23/24, consequence from the canonical transcript
-GNOMAD_FILE = "gnomad.genomes.exomes.v4.1.1.sites.vep115.canonical.tsv.bgz"
+GNOMAD_FILE = "gnomad.genomes.exomes.v4.1.1.sites.vep115.canonical.splice.tsv.bgz"
 GNOMAD_DEFAULT = f"gs://daly-genetics-results/gnomad/{GNOMAD_FILE}"
 GNOMAD_LOCAL_DEFAULT = f"/mnt/disks/data/gnomad/4.1.1/out/{GNOMAD_FILE}"
 
