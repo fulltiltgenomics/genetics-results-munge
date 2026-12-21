@@ -511,6 +511,11 @@ Run order, each step reading what the previous one wrote:
    rerun resumes. `BIGBED=<url>` points both streams at a UCSC mirror (for example
    hgdownload-euro) when the primary host refuses; the script runs two streams and no more
    because heavy parallel range requests may be what the host refused.
+8. `assemble_release.py <release>` — counts every table's rows from the files (and against the
+   motif `chr<N>.json` markers), writes `manifest.json` and uploads both to
+   `gs://daly-genetics-results/encode/releases/<release>/`; refuses a prefix that already exists.
+   `--dry-run` only counts and writes the manifest locally. Load the prefix with
+   genetics-results-db's `scripts/load_encode.sh`.
 
 `measure_sample.py` is the laptop-scale sizing measurement the hub's design was checked against,
 not a pipeline step.
@@ -525,6 +530,5 @@ the other two; chr 1-22, X=23, Y=24; 0-based half-open coordinates; no gzip over
 column definitions are that repo's `schemas/{ccre,ccre_gene_links,encode_biosamples,tf_motif_sites}.sql`,
 and the scripts' docstrings say which output feeds which table. A release is a prefix
 `gs://daly-genetics-results/encode/releases/<release>/` holding the four tables' files and a
-`manifest.json` in the shape `load_encode.sh`'s header documents; nothing in `scripts/encode/`
-writes that prefix or its manifest, so they are assembled from the step outputs by hand. The four
+`manifest.json` in the shape `load_encode.sh`'s header documents, written by step 8. The four
 tables are always loaded together.
