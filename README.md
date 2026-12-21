@@ -22,6 +22,7 @@ Fine-mapping results from FinnGen, Open Targets and eQTL Catalogue are processed
   - [pseudo credible sets](#pseudo-credible-sets)
 - [variant annotation](#variant-annotation)
 - [CELLxGENE cell-type expression release](#cellxgene-cell-type-expression-release)
+- [ENCODE regulatory hub release](#encode-regulatory-hub-release)
 
 ## Docker image
 
@@ -473,3 +474,57 @@ than the first scheduled run.
   `measured_genes.tsv.gz` lists the gene for that dataset, and "not measured" otherwise
 - a gs:// `--agg` needs `--datasets` / `--datasets-file`, the dataset_version_ids to publish, so
   superseded versions left in the prefix are never read
+
+## ENCODE regulatory hub release
+
+`scripts/encode/` builds the four load files behind the suite's ENCODE regulatory hub views
+(daly only): the cCRE registry V4 with per-biosample activity and bound TFs, ENCODE-rE2G
+enhancer-gene links per (cCRE, gene), the biosamples behind both, and JASPAR 2026 motif sites
+inside ChIP-seq peaks of the same factor. What the views mean and why they are shaped as a
+cCRE-keyed hub: genetics-results-suite `docs/project-spec.md`, "ENCODE regulatory hub". Each
+script's header docstring holds its sources, rules, outputs and flags; the defaults put every
+input, work and output directory under `/mnt/disks/data/encode/` (the data disk, because the
+root disk is nearly full).
+
+Run order, each step reading what the previous one wrote:
+
+1. `build_manifest.py` — portal search into `manifest.tsv`, `encode_biosamples.tsv` and the
+   `biosample_ids.tsv` ledger. **On a fresh machine restore `biosample_ids.tsv` and
+   `encode_biosamples.tsv` from the raw archive first**: the ledger is what keeps every
+   `biosample_id` fixed to one annotation set across rebuilds, and without it ids restart from 1.
+2. `fetch_raw.py` — downloads and verifies what is archived (rE2G files, the agnostic cCRE BED,
+   UCSC's TF rPeak clusters and their metadata, the manifest files) and rsyncs the raw directory,
+   ledger included, to `gs://daly-genetics-results/raw/encode` without ever deleting there.
+   Re-running keeps files that verify.
+3. `munge_ccre.py all`, started through `run_munge_ccre.sh` — **streams** the per-biosample
+   cCRE files (never stored: together they are tens of GB) and keeps only active rows. Resumable per
+   biosample.
+4. `munge_re2g.py all` — rE2G links mapped onto overlapping cCREs, through an on-disk spill per
+   chromosome so the triples never sit in memory.
+5. `munge_tf_rpeaks.py` — per-cCRE TF evidence and per-factor peak intervals from the rPeak
+   bigBed; needs UCSC `bigBedToBed` / `bigBedInfo` in `--bin`.
+6. `assemble_ccre.py` — joins steps 3 and 5 into the final `ccre` files and refuses inputs from
+   different registry versions.
+7. `munge_motif_sites.py`, started through `run_motif_sites.sh` — **streams** UCSC's
+   JASPAR2026.bb over HTTP window by window (it does not fit on disk) and keeps sites inside a
+   same-factor peak from step 5. A chromosome whose `chr<N>.json` marker exists is skipped, so a
+   rerun resumes. `BIGBED=<url>` points both streams at a UCSC mirror (for example
+   hgdownload-euro) when the primary host refuses; the script runs two streams and no more
+   because heavy parallel range requests may be what the host refused.
+
+`measure_sample.py` is the laptop-scale sizing measurement the hub's design was checked against,
+not a pipeline step.
+
+Both runner scripts wrap the job in `systemd-run --user --scope -p MemoryMax=...` and detach
+it, because an OOM kill on the build machine takes the whole session down; `MEM` sets the
+motif runner's cap per stream. Logs go next to the work directories, not under `/tmp`.
+
+**Output contract.** The files follow the loader input contract of genetics-results-db's
+`scripts/load_encode.sh` (gzipped NDJSON for the two tables with arrays, TSV with a header for
+the other two; chr 1-22, X=23, Y=24; 0-based half-open coordinates; no gzip over 4 GB). The
+column definitions are that repo's `schemas/{ccre,ccre_gene_links,encode_biosamples,tf_motif_sites}.sql`,
+and the scripts' docstrings say which output feeds which table. A release is a prefix
+`gs://daly-genetics-results/encode/releases/<release>/` holding the four tables' files and a
+`manifest.json` in the shape `load_encode.sh`'s header documents; nothing in `scripts/encode/`
+writes that prefix or its manifest, so they are assembled from the step outputs by hand. The four
+tables are always loaded together.
