@@ -565,6 +565,26 @@ def test_release_name_is_unique_and_never_rewritten(store, listing):
     assert rc == driver.EXIT_PUBLISH and "cellxgene-staging/releases/CURRENT" not in store.objs
 
 
+def test_flip_keeps_the_new_release_and_the_one_it_replaced(store, listing):
+    root = "cellxgene-staging/releases"
+    for name in ("older/manifest.json", "older/bq/groups.tsv.gz", "prev/manifest.json"):
+        store.bucket("b").blob(f"{root}/{name}").upload_from_string("x")
+    store.bucket("b").blob(f"{root}/CURRENT").upload_from_string(
+        json.dumps({"release": "prev", "datasets": len(IN_SCOPE)}))
+    rc, _ = run_driver(store, listing=listing, release="new")
+    assert rc == 0 and store.json(f"{root}/CURRENT")["release"] == "new"
+    # the fake publish command writes no files, so "new" has no objects of its own to survive
+    assert {n for n in store.objs if n.startswith(root)} == {f"{root}/CURRENT", f"{root}/prev/manifest.json"}
+    pub = store.json("cellxgene-staging/runs/r1/report.json")["publish"]
+    assert pub["pruned_releases"] == ["older"] and pub["kept_releases"] == ["new", "prev"]
+
+
+def test_no_flip_prunes_nothing(store, listing):
+    store.bucket("b").blob("cellxgene-staging/releases/older/manifest.json").upload_from_string("x")
+    rc, _ = run_driver(store, listing=listing, publish_cmd="false")
+    assert rc == driver.EXIT_PUBLISH and "cellxgene-staging/releases/older/manifest.json" in store.objs
+
+
 def test_shrink_guard_stops_before_publish(store, listing, tmp_path):
     store.bucket("b").blob("cellxgene-staging/releases/CURRENT").upload_from_string(
         json.dumps({"release": "old", "datasets": 10 * len(IN_SCOPE)}))

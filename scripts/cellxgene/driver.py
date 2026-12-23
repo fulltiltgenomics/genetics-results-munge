@@ -17,7 +17,10 @@ Bucket layout, all under `gs://<bucket>/<root>/` (`--root cellxgene-staging` for
 - `runs/<run_id>/` plan and listing copies, per-job item files, per-dataset outcome records
   (`outcomes/<vid>.json`, written by the task), `report.json`
 - `releases/<release>/` publish output, `<release>` = `<UTC date>-<HHMMSS>` of the run, unique
-  per run; the driver refuses to publish into a release prefix that already has objects
+  per run; the driver refuses to publish into a release prefix that already has objects. After
+  each flip the driver deletes every release except the new one and the one CURRENT named
+  before: results-api serves the earlier release until its next pointer refresh, and for longer
+  when the new one fails to warm
 - `releases/CURRENT` written last, one small JSON object, read by results-api (.12):
     release            the release name; `uri` is gs://<bucket>/<root>/releases/<release>/
     run_id             the driver run that wrote it (its report is runs/<run_id>/report.json)
@@ -72,7 +75,8 @@ Steps
    second poll for nothing. Then the load command; then `releases/CURRENT`. Shrink guard:
    if the release would hold < 90% of CURRENT's `datasets`, nothing is published, loaded or
    flipped unless --allow-shrink (checked before publish, so BigQuery is not loaded with a
-   release that will not be served).
+   release that will not be served). After the flip, older releases are pruned (bucket layout
+   above); a prune that fails is reported and does not fail the run, the release being live.
 SIGTERM (Batch maxRunDuration, a cancelled job) exits through the same path, so the lock is
 released.
 
@@ -490,6 +494,23 @@ def publish_inputs(in_scope, image_digest, publish_cmd, rollup_dir=HERE / "rollu
             "image": image_digest, "publish_cmd": publish_cmd}
 
 
+def prune_releases(client, bkt, lay, keep):
+    """Delete every `releases/<name>/` object whose name is not in keep; return the names deleted."""
+    prefix = f"{lay.root}/releases/"
+    gone = set()
+    for blob in client.list_blobs(lay.bucket, prefix=prefix):
+        name, sep, _ = blob.name[len(prefix):].partition("/")
+        # no separator: an object directly under releases/, which is the pointer
+        if not sep or name in keep:
+            continue
+        try:
+            bkt.blob(blob.name).delete()
+        except not_found():
+            pass
+        gone.add(name)
+    return sorted(gone)
+
+
 # raising here releases the lock but does not cancel the Batch worker jobs already submitted;
 # they run on to their own end, and the next driver run finds their markers
 def _sigterm(signum, frame):
@@ -644,7 +665,14 @@ def _drive(a, client, bkt, lay, run_id, batch, sleep):
                                   "run_id": run_id, "written_at": now().isoformat(timespec="seconds"),
                                   "bigquery_loaded": rc is not None, "datasets": len(in_scope),
                                   "publish_key": key, "publish_inputs": inputs})
-    return finish(0, release=release, current=lay.uri(lay.current()))
+    keep = {release, cur.get("release")} - {None}
+    try:
+        pruned = prune_releases(client, bkt, lay, keep)
+    except Exception as e:
+        pruned = f"failed: {type(e).__name__}: {e}"
+        log(f"release prune {pruned}")
+    return finish(0, release=release, current=lay.uri(lay.current()), kept_releases=sorted(keep),
+                  pruned_releases=pruned)
 
 
 def main(argv=None):
