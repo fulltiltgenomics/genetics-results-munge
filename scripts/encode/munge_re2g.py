@@ -12,13 +12,13 @@ Stages:
   spill      read every set, map each element to every cCRE it overlaps (half-open, no
              padding), keep one record per (cCRE, gene, biosample) -- the highest-scoring
              row, with that row's ABC score -- and append them as packed binary records to
-             one spill file per chromosome under <work>. 280M triples never sit in memory.
+             one spill file per chromosome under <work>. The triples never sit in memory.
   aggregate  per chromosome, sort the spill and write one JSON object per (cCRE, gene).
 
 Definitions, since the downstream tools lean on them:
 
-- a gene is keyed by (Ensembl id, chromosome), or (symbol, chromosome) when the rE2G row
-  carries no Ensembl id. When one key is seen with several symbols or TSSs, the pick is the
+- a gene is keyed by (Ensembl id, chromosome); (symbol, chromosome) is a fallback for a row
+  with no Ensembl id, and the run stats' genes_symbol_keyed says whether any gene took it. When one key is seen with several symbols or TSSs, the pick is the
   one seen in the most annotation sets, ties broken by the smallest (symbol, TSS).
 - distance_to_tss is max(0, ccre_start - tss, tss - (ccre_end - 1)): the TSS is a base, and
   a TSS inside [ccre_start, ccre_end) is 0. Its TSS is the picked rE2G TargetGeneTSS.

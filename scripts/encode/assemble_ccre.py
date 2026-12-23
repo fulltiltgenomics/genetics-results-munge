@@ -7,7 +7,7 @@ ccre_id, tf, n_biosamples_bound, n_biosamples_tested, n_clusters, sorted by ccre
 --out/chr<N>.json.gz with the same objects plus n_tfs (0 when none) and tfs[{tf, n_biosamples_bound,
 n_biosamples_tested}] sorted by tf.
 
-Activity lines are extended as text rather than re-serialised: the activity arrays hold ~230M elements
+Activity lines are extended as text rather than re-serialised: the activity arrays are large
 and a json round trip of each line would dominate the run.  Every line's ccre_id is matched by regex and
 one line in --parse-every is fully parsed to check the key set.
 

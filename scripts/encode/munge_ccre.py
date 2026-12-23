@@ -4,7 +4,7 @@
   fetch       stream every per-biosample cCRE file named in encode_biosamples.tsv (layer ccre) and keep
               only its active rows (class neither Unclassified nor Low-DNase) as <ACC>.npy (row index
               into the agnostic registry, local class code) plus <ACC>.json (vocabulary, column 11,
-              counts).  The 3.9 billion raw lines are filtered by mawk inside the pipe, so Python only
+              counts).  The raw lines are filtered by mawk inside the pipe, so Python only
               parses the active rows.  A finished accession is skipped, so a rerun resumes.
   merge       one gzipped NDJSON per chromosome: chr, ccre_start, ccre_end, ccre_id, class,
               n_active_biosamples, activity[{biosample_id, class}] sorted by biosample_id.  This is an
@@ -13,7 +13,7 @@
   biosamples  encode_biosamples.tsv in the loader's column order, both layers.
   all         the three in order.
 
-Per-biosample files are never stored: each is ~33 MB gz and there are 1,678 of them.
+Per-biosample files are never stored: each is ~33 MB gz, one per cCRE annotation set.
 """
 import argparse
 import csv

@@ -5,7 +5,8 @@ Source: ENCODE portal search API (https://www.encodeproject.org), released sets 
   re2g : Annotation sets run with distal-regulation-encode_re2g. Per set we keep the
          "thresholded element gene links" file of the rE2G model (the same output_type also holds the
          ABC model's file, told apart by 'encode_e2g_predictions' in submitted_file_name) and the
-         gene_list "elements reference" file. The archived sets carry no usable files and are skipped.
+         gene_list "elements reference" file. Archived sets never reach here: the search asks for
+         status=released.
   ccre : per-biosample GRCh38 cCRE V4 sets (bed file), without the agnostic registry set.
 
 Outputs (--outdir, default /mnt/disks/data/encode/raw):
@@ -25,6 +26,7 @@ shared by several donors.
 """
 import argparse
 import csv
+import http.client
 import json
 import os
 import sys
@@ -53,7 +55,7 @@ def search(params, fields):
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
                 return json.load(r)["@graph"]
-        except OSError:
+        except (OSError, http.client.IncompleteRead):
             if attempt == 4:
                 raise
             time.sleep(5 * 2 ** attempt)
@@ -83,9 +85,7 @@ def common(ann, life_stages):
 
 
 def pick(files, **want):
-    hits = [f for f in files if f["status"] == "released" and all(
-        f.get(k) == v if k != "name_has" else v in f["submitted_file_name"] for k, v in want.items())]
-    return hits
+    return [f for f in files if f["status"] == "released" and all(f.get(k) == v for k, v in want.items())]
 
 
 def re2g_rows(life_stages):
@@ -140,6 +140,8 @@ def assign_ids(accessions, known):
 
 
 def read_known_ids(outdir):
+    # rejects one accession with two ids, not one id held by two accessions: a hand-edited ledger
+    # with a duplicated id passes here and two biosamples then share it downstream
     known = {}
     for name, key in (("encode_biosamples.tsv", "annotation_accession"), ("biosample_ids.tsv", "annotation_accession")):
         path = os.path.join(outdir, name)
@@ -152,6 +154,8 @@ def read_known_ids(outdir):
 
 
 def write_tsv(path, cols, rows):
+    # overwrites in place: a crash mid-write can truncate the ledger, and the archived copy in the
+    # bucket is then the only intact one
     with open(path, "w", newline="") as fh:
         w = csv.DictWriter(fh, cols, delimiter="\t", extrasaction="ignore")
         w.writeheader()

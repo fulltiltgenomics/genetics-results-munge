@@ -11,15 +11,15 @@ Stages, each re-runnable on its own:
              stratified over organ (see `stratified_pick`), into <workdir>/selection_*.tsv
   download   fetch the selected thresholded rE2G files and the agnostic cCRE BED into <workdir>
   measure    print the four measurements; per-biosample cCRE files are streamed through
-             `cut | sort | uniq -c` and never written to disk (each is ~33 MB gzipped and all
-             1,678 carry every one of the 2,348,854 elements)
+             `cut | sort | uniq -c` and never written to disk (each is ~33 MB gzipped; the sampled
+             ones each carry every registry element)
 
 Inputs not fetched here: <workdir>/variants.csv, the export of distinct chr,pos,ref,alt of
 fine-mapped non-coding variants (credible_sets_v, pip >= 0.5, most_severe neither NULL nor a
 coding or splice consequence). The query text is kept next to it as variants_query.sql.
 
 Interval conventions: BED is 0-based half-open; a variant at 1-based `pos` is the base pos-1,
-and an indel is placed at its first base only. Padding widens the cCRE by `pad` on each side.
+and an indel is placed at its VCF anchor base (the first REF base) only. Padding widens the cCRE by `pad` on each side.
 """
 
 import argparse
@@ -310,7 +310,7 @@ def cmd_measure(args):
     n_in = sum(int(x.sum()) for x in in_elem.values())
     print(f"    {n_in:,} of {n_var:,} ({pct(n_in / n_var)})")
     for k, label in (("near0", "inside a cCRE (0 bp) that overlaps the element"),
-                     ("near150", "within 150 bp of a cCRE (padded cCRE overlaps the element)"),
+                     ("near150", "within 150 bp of a cCRE (padded cCRE contains the variant)"),
                      ("link0_near150", "within 150 bp of a cCRE that overlaps the element unpadded")):
         n = sum(int((cap[k][c] & in_elem[c]).sum()) for c in in_elem)
         print(f"    captured, {label}: {n:,} ({pct(n / n_in)})")
@@ -321,7 +321,7 @@ def cmd_measure(args):
         print(f"    pad {pad:3d}: elements={len(x):,} mean={x.mean():.2f} median={np.median(x):.0f} "
               f"p90={np.percentile(x, 90):.0f} max={x.max()} no cCRE={pct((x == 0).mean())}")
     for pad in PADS:
-        print(f"    pad {pad:3d}: (cCRE, gene, biosample) rows={triples[pad]:,}; distinct (cCRE, gene)={len(pairs[pad]):,}")
+        print(f"    pad {pad:3d}: (cCRE, rE2G row) hits={triples[pad]:,}; distinct (cCRE, gene)={len(pairs[pad]):,}")
     print("    growth: files, distinct (cCRE,gene) pad0, pad150")
     for g in growth:
         print(f"      {g[0]:2d} {g[3]:>11,} {g[4]:>11,}")

@@ -6,7 +6,7 @@ checked by size against the server's Content-Length):
   - rE2G thresholded rE2G-model files and gene_list files for every re2g manifest row
   - ENCFF420VPZ, the agnostic cCRE BED
   - UCSC encode4/regulation: tfRpeak/TFrPeakClusters.bb and wgEncodeReg4TfChip_metadata.tsv
-  - manifest.tsv and encode_biosamples.tsv
+Archived: all of --rawdir, so build_manifest.py's outputs (the biosample_id ledger included) travel too.
 Not fetched: the per-biosample cCRE files (streamed by the munge) and JASPAR2026.bb.
 
 Idempotent: a local file whose size and md5 verify is kept, and the GCS step is an rsync that

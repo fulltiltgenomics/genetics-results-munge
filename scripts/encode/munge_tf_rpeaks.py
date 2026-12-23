@@ -149,6 +149,7 @@ def main():
             factor_denominators[factor].add(den)
             mask, n_exp = 0, 0
             exps = factor_exps[factor]
+            # a duplicated term key in this column keeps only its last value
             for term, runs in json.loads(f[16]).items():
                 bi = biosample_idx.get(term)
                 if bi is None:
