@@ -74,12 +74,11 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
     AWK_CHROM_CODES, GNOMAD_AF_COLS, GNOMAD_LOCAL_DEFAULT, GNOMAD_SOURCE_HELP, GNOMAD_SOURCES,
     chrom_code, chrom_code_expr, create_af_af_plot_by_type, pick_gnomad_rows, read_gnomad_filtered,
-    write_sumstat_output,
+    sci_expr, write_sumstat_output, z_mlog10p_expr,
 )
 
 
@@ -152,7 +151,7 @@ def read_sumstats(filepath: str) -> pl.DataFrame:
             # mlog10p with underflow handling
             pl.when(pl.col("P").eq(0) | pl.col("P").is_null())
             .then(
-                ((-log_ndtr(-(pl.col("BETA") / pl.col("SE")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("BETA") / pl.col("SE"))
             )
             .otherwise((-np.log10(pl.col("P"))).round(4))
             .alias("mlog10p"),
@@ -312,8 +311,8 @@ def dedup_variants(df: pl.DataFrame) -> pl.DataFrame:
 
 def prepare_output(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(
-        pl.col("BETA").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("beta"),
-        pl.col("SE").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("se"),
+        sci_expr(pl.col("BETA")).alias("beta"),
+        sci_expr(pl.col("SE")).alias("se"),
     ).select(
         pl.col("chr").alias("#chr"),
         *[pl.col(c) for c in OUTPUT_COLS if c != "#chr"],

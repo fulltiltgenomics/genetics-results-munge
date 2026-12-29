@@ -94,10 +94,10 @@ from peak_utils import (
     build_matrix_output,
     check_sample_chroms,
     check_sample_symbols_only,
-    coords_from_id,
-    normalize_coords,
+    matrix_coords,
     open_chromatin_gcs_paths,
     stage_or_skip,
+    unpivot_matrix,
     write_and_check_sample,
     write_open_chromatin,
 )
@@ -152,31 +152,11 @@ def parse_args() -> argparse.Namespace:
 def load_matrix(args: argparse.Namespace) -> pl.DataFrame:
     """Read the cCRE x cell-type matrix and unpivot to long: one row per (cCRE, cell_type)."""
     df = pl.read_csv(args.ccre_matrix, separator="\t", infer_schema_length=10_000)
-
-    if args.id_col:
-        df = coords_from_id(df, args.id_col)
-        coord_source_cols = [args.id_col]
-    else:
-        df = normalize_coords(df, args.chrom_col, args.start_col, args.end_col)
-        coord_source_cols = [args.chrom_col, args.start_col, args.end_col]
-
-    coord_source_cols = [c for c in coord_source_cols if c in df.columns]
+    df, coord_source_cols = matrix_coords(df, args)
     cell_cols = [c for c in df.columns if c not in {"chrom", "start", "end", *coord_source_cols}]
     if not cell_cols:
         raise ValueError("no cell-type value columns found in --ccre-matrix (check coordinate/id flags)")
-
-    long = df.unpivot(
-        index=["chrom", "start", "end"], on=cell_cols,
-        variable_name="cell_type", value_name="_value",
-    )
-    long = long.with_columns(pl.col("_value").cast(pl.Float64, strict=False))
-    long = long.filter(pl.col("_value") > args.min_score)
-
-    if args.score_type == "presence":
-        long = long.with_columns(pl.lit(None, dtype=pl.Utf8).alias("score"))
-    else:
-        long = long.with_columns(pl.col("_value").alias("score"))
-    return long.drop("_value")
+    return unpivot_matrix(df, cell_cols, args)
 
 
 def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:

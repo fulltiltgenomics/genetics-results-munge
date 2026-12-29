@@ -100,11 +100,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
-from sumstat_utils import chrom_code_expr, sci_expr, tabix_header
+from sumstat_utils import chrom_code_expr, sci_expr, tabix_header, z_mlog10p_expr
 
 
 ALPHA_COLUMNS = [f"alpha{i}" for i in range(1, 11)]
@@ -340,7 +338,7 @@ def derive_statistics(df: pl.DataFrame, n_samples: int) -> pl.DataFrame:
     return df.with_columns(
         pl.coalesce(
             pl.col("LOG10P"),
-            pl.when(finite_z).then(((-log_ndtr(-z.abs()) - np.log(2)) / np.log(10)).round(4)),
+            pl.when(finite_z).then(z_mlog10p_expr(z)),
         ).alias("mlog10p"),
         pl.coalesce(pl.col("BETA"), pl.when(finite_z).then(-z * se)).alias("beta_num"),
         pl.coalesce(pl.col("SE"), pl.when(finite_z).then(se)).alias("se_num"),

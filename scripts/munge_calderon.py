@@ -128,7 +128,9 @@ import polars as pl
 from peak_utils import (
     OPEN_CHROMATIN_COLUMNS,
     add_cell_type_names,
+    aggregate_gene_links,
     filter_canonical,
+    join_gene_links,
     numeric_chrom_expr,
     open_chromatin_gcs_paths,
     peak_key,
@@ -365,9 +367,7 @@ def load_da_peaks(args: argparse.Namespace) -> pl.DataFrame:
 
 
 def load_gene_links(args: argparse.Namespace) -> pl.DataFrame:
-    """Read peak->gene links (hg38) and aggregate to one comma-joined gene list per hg38 peak key,
-    pairing symbol and id positionally (as peak_utils.load_gene_links does, without its
-    empty-list -> NA step)."""
+    """Read peak->gene links (hg38) and aggregate to one comma-joined gene list per hg38 peak key."""
     df = pl.read_csv(args.links, separator="\t", infer_schema_length=10_000)
     if args.links_id_col:
         df = _coords_from_id(df, args.links_id_col)
@@ -375,22 +375,7 @@ def load_gene_links(args: argparse.Namespace) -> pl.DataFrame:
         df = _normalize_coords(df, args.links_chrom_col, args.links_start_col, args.links_end_col)
 
     # links are already hg38; convert to numeric chrom so the key matches the final hg38 peak_key
-    df = df.with_columns(numeric_chrom_expr().alias("chrom"))
-    df = df.with_columns(peak_key().alias("_key"))
-    gene = pl.col(args.links_gene_col).cast(pl.Utf8) if args.links_gene_col in df.columns else pl.lit(None, dtype=pl.Utf8)
-    geneid = pl.col(args.links_geneid_col).cast(pl.Utf8) if args.links_geneid_col in df.columns else pl.lit(None, dtype=pl.Utf8)
-    # normalize nulls to empty strings so a missing symbol or id still keeps its pair and emits an
-    # empty token on the missing side, keeping the two comma-joined lists aligned
-    df = df.with_columns(gene.fill_null("").alias("_gene"), geneid.fill_null("").alias("_geneid"))
-    return (
-        df.group_by("_key")
-        .agg(pl.struct("_gene", "_geneid").unique().sort().alias("_pairs"))
-        .with_columns(
-            pl.col("_pairs").list.eval(pl.element().struct.field("_gene")).list.join(",").alias("target_gene"),
-            pl.col("_pairs").list.eval(pl.element().struct.field("_geneid")).list.join(",").alias("target_gene_id"),
-        )
-        .drop("_pairs")
-    )
+    return aggregate_gene_links(df.with_columns(numeric_chrom_expr().alias("chrom")), args)
 
 
 # ---------------------------------------------------------------------------
@@ -475,14 +460,7 @@ def build_output(long_hg38: pl.LazyFrame, args: argparse.Namespace) -> pl.LazyFr
     df = filter_canonical(df)
     df = df.with_columns(peak_key().alias("peak_id"))
 
-    if args.links:
-        links = load_gene_links(args).lazy()
-        df = df.with_columns(peak_key().alias("_key")).join(links, on="_key", how="left").drop("_key")
-    else:
-        df = df.with_columns(
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene"),
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
-        )
+    df = join_gene_links(df, load_gene_links(args).lazy() if args.links else None)
 
     df = df.with_columns(
         pl.lit(DATASET).alias("dataset"),

@@ -5,10 +5,9 @@ import glob
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from scipy.special import log_ndtr
 import numpy as np
 import polars as pl
-from sumstat_utils import chrom_code_expr
+from sumstat_utils import chrom_code_expr, z_mlog10p_expr
 from credible_set_stats import (
     calculate_stats,
     write_stats_json,
@@ -113,7 +112,7 @@ def merge(
                 pl.concat_str([pl.col("molecular_trait_id"), pl.lit(quant_method)], separator="|").alias("trait_original"),
                 # compute -log10(p) from beta and se when p-value underflows
                 pl.when(pl.col("pvalue").eq(0))
-                .then(((-log_ndtr(-(pl.col("beta") / pl.col("se")).abs()) - np.log(2)) / np.log(10)).round(4))
+                .then(z_mlog10p_expr(pl.col("beta") / pl.col("se")))
                 .otherwise((-np.log10(pl.col("pvalue")).round(4)))
                 .alias("mlog10p"),
                 # scientific notation strings for beta/se to avoid rounding se to zero

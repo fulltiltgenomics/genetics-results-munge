@@ -16,11 +16,10 @@ import random
 
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
     GNOMAD_AF_COLS, GNOMAD_DEFAULT, GNOMAD_KEEP_COLS, GNOMAD_SOURCE_HELP, GNOMAD_SOURCES,
-    chrom_code, pick_gnomad_rows, read_gnomad_filtered, upload_to_gcs,
+    chrom_code, pick_gnomad_rows, read_gnomad_filtered, sci_expr, upload_to_gcs, z_mlog10p_expr,
 )
 
 
@@ -99,7 +98,7 @@ def read_and_transform(filepath: str, chr_int: int) -> pl.DataFrame:
             # mlog10p with underflow handling
             pl.when(pl.col("P-value").eq(0))
             .then(
-                ((-log_ndtr(-(pl.col("BETA") / pl.col("SE")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("BETA") / pl.col("SE"))
             )
             .otherwise((-np.log10(pl.col("P-value"))).round(4))
             .alias("mlog10p"),
@@ -108,9 +107,7 @@ def read_and_transform(filepath: str, chr_int: int) -> pl.DataFrame:
     # format numeric columns as scientific notation
     for col_name, orig in [("beta", "BETA"), ("se", "SE"), ("af", "avgA2FREQ"),
                            ("af_cases", "avgA2FREQ_CASES"), ("af_controls", "avgA2FREQ_CONTROLS")]:
-        df = df.with_columns(
-            pl.col(orig).map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias(col_name),
-        )
+        df = df.with_columns(sci_expr(pl.col(orig)).alias(col_name))
 
     # rename columns
     df = df.rename({"A1": "ref", "A2": "alt", "N_CASES": "n_cases", "N_CONTROLS": "n_controls", "Neff": "neff"})

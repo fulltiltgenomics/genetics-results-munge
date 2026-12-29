@@ -25,13 +25,11 @@ import sys
 import warnings
 from pathlib import Path
 
-import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 # sumstat_utils lives one directory up, which is not on the path when this is run as a script
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from sumstat_utils import chrom_code_expr  # noqa: E402
+from sumstat_utils import chrom_code_expr, z_mlog10p_expr  # noqa: E402
 
 GWAS_DATASETS = {"FinnGen-R12--GWAS": "FinnGen_R12", "FinnGen-KANTA--GWAS": "FinnGen_kanta"}
 QTL_MODALITIES = {"FinnGen_eQTL": ("FinnGen_snRNAseq", "eQTL"), "FinnGen_caQTL": ("FinnGen_ATACseq", "caQTL")}
@@ -155,7 +153,7 @@ def _credset_rows(variants, gene_names):
     SuSiE columns chromosome position allele1 allele2 beta se p cs_specific_prob."""
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="divide by zero encountered")
-        z_mlog10p = ((-log_ndtr(-(pl.col("beta") / pl.col("se")).abs()) - np.log(2)) / np.log(10)).round(4)
+        z_mlog10p = z_mlog10p_expr(pl.col("beta") / pl.col("se"))
     return (
         variants.with_columns(
             pl.col("beta").cast(pl.Float64, strict=False),

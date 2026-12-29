@@ -49,7 +49,8 @@ Break one of these and nothing errors — the data is just quietly wrong or unfi
 
 **Statistics**
 - `mlog10p` only, never a raw p-value; rounded to 4 decimals
-- when p underflows to 0, recompute from beta/se with `scipy.special.log_ndtr`
+- when p underflows to 0, recompute from beta/se with `sumstat_utils.z_mlog10p_expr()`
+  (`scipy.special.log_ndtr`)
 - `beta` and `se` formatted `:.3e`
 
 **Coordinates**

@@ -1,6 +1,6 @@
 import polars as pl
 
-from sumstat_utils import chrom_code_expr
+from qtl_gene_index import CS_SCHEMA, gene_coordinates
 
 
 def merge(
@@ -15,27 +15,7 @@ def merge(
         pl.scan_csv(
             data_file,
             separator="\t",
-            schema_overrides={
-                "#dataset": pl.Utf8,
-                "data_type": pl.Utf8,
-                "trait": pl.Utf8,
-                "trait_original": pl.Utf8,
-                "cell_type": pl.Utf8,
-                "chr": pl.Int8,
-                "pos": pl.Int32,
-                "ref": pl.Utf8,
-                "alt": pl.Utf8,
-                "mlog10p": pl.Float64,
-                "beta": pl.Float64,
-                "se": pl.Float64,
-                "pip": pl.Float64,
-                "cs_id": pl.Utf8,
-                "cs_size": pl.Int32,
-                "cs_min_r2": pl.Float64,
-                "aaf": pl.Float64,
-                "most_severe": pl.Utf8,
-                "gene_most_severe": pl.Utf8,
-            },
+            schema_overrides=CS_SCHEMA,
             infer_schema_length=100000,  # make sure the columns are correct
             null_values=["NA"],
         )
@@ -83,34 +63,7 @@ gene_mapping_file = "/mnt/disks/data/gencode.v49.annotation.genes.tsv"
 map_from_column = "trait"
 map_to_column = "gene_name"
 
-gene_mapping = (
-    pl.scan_csv(
-        gene_mapping_file,
-        separator="\t",
-        # gene_id chrom   gene_start      gene_end        gene_strand     gene_name       gene_type
-        schema_overrides={
-            "gene_id": pl.Utf8,
-            "chrom": pl.Utf8,
-            "gene_start": pl.Int32,
-            "gene_end": pl.Int32,
-            "gene_strand": pl.Utf8,
-            "gene_name": pl.Utf8,
-            "gene_type": pl.Utf8,
-        },
-    )
-    .with_columns(
-        chrom_code_expr("chrom").cast(pl.Int8).alias("trait_chr")
-    )
-    .filter(pl.col("trait_chr").lt(24))
-    .rename(
-        {
-            "gene_start": "trait_start",
-            "gene_end": "trait_end",
-        }
-    )
-    .with_columns(pl.col("gene_id").str.split(".").list.first().alias("ensg"))
-    .select("ensg", "gene_name", "trait_chr", "trait_start", "trait_end")
-)
+gene_mapping = gene_coordinates(gene_mapping_file)
 
 merged_lf = merge(
     data_file,

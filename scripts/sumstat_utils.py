@@ -160,6 +160,14 @@ def sci_expr(expr: pl.Expr) -> pl.Expr:
     return pl.when(expr.is_null()).then(None).otherwise(formatted)
 
 
+def z_mlog10p_expr(z: pl.Expr) -> pl.Expr:
+    """Two-sided -log10(p) of a z score, in log space so it stays finite where p underflows to 0."""
+    # imported here so a script that never recovers a p-value does not load scipy
+    from scipy.special import log_ndtr
+
+    return ((-log_ndtr(-z.abs()) - np.log(2)) / np.log(10)).round(4)
+
+
 def write_bgzip(df: pl.DataFrame, local_path: str) -> None:
     """Write DataFrame as bgzipped TSV with tabix index."""
     with subprocess.Popen(
@@ -312,15 +320,24 @@ def build_rsid_set(df: pl.DataFrame) -> set[str]:
     return set(df["rsid"].drop_nulls().to_list())
 
 
+# a truncated stream ends early without an error; the served v4.1.1 file is longer than this
+MIN_GNOMAD_LINES = 800_000_000
+
+
 def stream_gnomad_by_rsid(
     gnomad_path: str,
     rsids: set[str],
     save_path: str,
+    keep_cols: list[str] = GNOMAD_KEEP_COLS,
 ) -> pl.DataFrame:
-    """Stream gnomAD from GCS, keeping only rows with matching rsids.
-    Saves filtered rows to save_path as a TSV for reuse."""
+    """Stream gnomAD (gs:// or local), keeping `keep_cols` of the rows with matching rsids.
+    Saves the filtered rows to save_path as a TSV for reuse, and refuses a stream that ended early."""
+    if gnomad_path.startswith("gs://"):
+        cmd = f"gcloud storage cat {gnomad_path} | zcat"
+    else:
+        cmd = f"zcat {gnomad_path}"
     proc = subprocess.Popen(
-        f"gsutil cat {gnomad_path} | zcat",
+        cmd,
         shell=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -328,41 +345,41 @@ def stream_gnomad_by_rsid(
         bufsize=4_000_000,
     )
 
-    header_line = proc.stdout.readline().strip()
-    header = header_line.split("\t")
-    col_idx = {}
-    for col in GNOMAD_KEEP_COLS:
-        if col in header:
-            col_idx[col] = header.index(col)
-
+    header = proc.stdout.readline().strip().split("\t")
+    col_idx = {col: header.index(col) for col in keep_cols if col in header}
     rsids_idx = col_idx["rsids"]
-
-    out_header = "\t".join(col_idx.keys())
-    outf = open(save_path, "w")
-    outf.write(out_header + "\n")
 
     n_lines = 0
     n_matches = 0
-    for line in proc.stdout:
-        n_lines += 1
-        if n_lines % 10_000_000 == 0:
-            print(f"  gnomAD: {n_lines / 1e6:.0f}M lines scanned, {n_matches} matches", flush=True)
+    with open(save_path, "w") as outf:
+        outf.write("\t".join(col_idx.keys()) + "\n")
+        for line in proc.stdout:
+            n_lines += 1
+            if n_lines % 10_000_000 == 0:
+                print(f"  gnomAD: {n_lines / 1e6:.0f}M lines scanned, {n_matches} matches", flush=True)
 
-        fields = line.split("\t")
-        if len(fields) <= rsids_idx:
-            continue
+            fields = line.split("\t")
+            if len(fields) <= rsids_idx:
+                continue
 
-        rsid_field = fields[rsids_idx]
-        if rsid_field and rsids.intersection(rsid_field.split(",")):
-            out_fields = [fields[idx].rstrip("\n") for idx in col_idx.values()]
-            outf.write("\t".join(out_fields) + "\n")
-            n_matches += 1
+            rsid_field = fields[rsids_idx]
+            if rsid_field and rsids.intersection(rsid_field.split(",")):
+                out_fields = [fields[idx].rstrip("\n") for idx in col_idx.values()]
+                outf.write("\t".join(out_fields) + "\n")
+                n_matches += 1
 
-    outf.close()
     proc.wait()
     print(f"  gnomAD: done. {n_lines / 1e6:.1f}M lines scanned, {n_matches} matches", flush=True)
-    print(f"  saved filtered gnomAD to {save_path}")
 
+    if n_lines < MIN_GNOMAD_LINES:
+        Path(save_path).unlink()
+        raise RuntimeError(
+            f"gnomAD stream truncated: only {n_lines / 1e6:.1f}M lines read "
+            f"(expected >{MIN_GNOMAD_LINES / 1e6:.0f}M). "
+            f"Re-run or use a local gnomAD file with --gnomad."
+        )
+
+    print(f"  saved filtered gnomAD to {save_path}")
     return read_gnomad_filtered(save_path)
 
 
@@ -603,8 +620,8 @@ def join_gnomad_by_rsid(
 def prepare_rsid_output(df: pl.DataFrame, freq_cols: list[str]) -> pl.DataFrame:
     """Format beta/SE and select the output columns, `freq_cols` between `af` and `INFO`."""
     return df.with_columns(
-        pl.col("beta").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("beta"),
-        pl.col("SE").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("se"),
+        sci_expr(pl.col("beta")).alias("beta"),
+        sci_expr(pl.col("SE")).alias("se"),
     ).select(
         "chr", "pos", "ref", "alt", "rsid",
         "beta", "se", "mlog10p",

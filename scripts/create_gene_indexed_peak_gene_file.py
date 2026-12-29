@@ -16,7 +16,7 @@ import argparse
 
 import polars as pl
 
-from create_caqtl_gene_indexed_qtl_file import gene_coordinates
+from qtl_gene_index import gene_coordinates
 
 OUTPUT_COLUMNS = ["gene_chrom", "gene_start", "gene_end"]
 

@@ -7,9 +7,8 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
-from sumstat_utils import chrom_code_expr, run_rsid_munge
+from sumstat_utils import chrom_code_expr, run_rsid_munge, z_mlog10p_expr
 
 
 HRC_FREQ_COLS = ["HRC_AMR_FRQ_A1", "HRC_AFR_FRQ_A1", "HRC_EAS_FRQ_A1", "HRC_EUR_FRQ_A1"]
@@ -62,7 +61,7 @@ def read_sumstats(filepath: str) -> pl.DataFrame:
         ).with_columns(
             pl.when(pl.col("P").eq(0))
             .then(
-                ((-log_ndtr(-(pl.col("beta") / pl.col("SE")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("beta") / pl.col("SE"))
             )
             .otherwise((-np.log10(pl.col("P"))).round(4))
             .alias("mlog10p"),

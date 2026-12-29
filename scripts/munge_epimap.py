@@ -120,6 +120,7 @@ from peak_utils import (
     append_body,
     external_sort_bgzip_index,
     filter_canonical,
+    join_gene_links,
     load_gene_links,
     numeric_chrom_expr,
     open_chromatin_gcs_paths,
@@ -349,13 +350,7 @@ def build_output_rows(
         pl.lit(uberon, dtype=pl.Utf8).alias("uberon_id"),
     )
 
-    if links is not None:
-        df = df.with_columns(peak_key().alias("_key")).join(links, on="_key", how="left").drop("_key")
-    else:
-        df = df.with_columns(
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene"),
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
-        )
+    df = join_gene_links(df, links)
 
     df = df.with_columns(
         pl.lit(DATASET).alias("dataset"),

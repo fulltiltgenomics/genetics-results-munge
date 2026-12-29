@@ -21,10 +21,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
     GNOMAD_LOCAL_DEFAULT, GNOMAD_SOURCE_HELP, GNOMAD_SOURCES, chrom_code_expr, pick_gnomad_rows,
+    z_mlog10p_expr,
 )
 
 GNOMAD_PATH = GNOMAD_LOCAL_DEFAULT
@@ -80,7 +80,7 @@ def read_als(filepath: str) -> pl.DataFrame:
                 .then((-np.log10(pl.col("P"))).round(4))
             .when(pl.col("P").is_not_null() & pl.col("se").is_not_null() & (pl.col("se") > 0))
                 .then(
-                    ((-log_ndtr(-(pl.col("beta") / pl.col("se")).abs()) - np.log(2)) / np.log(10)).round(4)
+                    z_mlog10p_expr(pl.col("beta") / pl.col("se"))
                 )
             .otherwise(None)
             .alias("mlog10p"),

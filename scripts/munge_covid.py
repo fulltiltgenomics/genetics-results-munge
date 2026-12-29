@@ -14,11 +14,10 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
     GNOMAD_LOCAL_DEFAULT, GNOMAD_SOURCE_HELP, GNOMAD_SOURCES, chrom_code_expr, pick_gnomad_rows,
-    save_gnomad_by_variant_key, write_sumstat_output,
+    save_gnomad_by_variant_key, sci_expr, write_sumstat_output, z_mlog10p_expr,
 )
 
 
@@ -71,8 +70,7 @@ def read_sumstats(filepath: str) -> pl.DataFrame:
         df = df.with_columns(
             pl.when(pl.col("all_inv_var_meta_p").eq(0) | pl.col("all_inv_var_meta_p").is_null())
             .then(
-                ((-log_ndtr(-(pl.col("all_inv_var_meta_beta") / pl.col("all_inv_var_meta_sebeta")).abs())
-                  - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("all_inv_var_meta_beta") / pl.col("all_inv_var_meta_sebeta"))
             )
             .otherwise((-np.log10(pl.col("all_inv_var_meta_p"))).round(4))
             .alias("mlog10p"),
@@ -135,12 +133,8 @@ def join_with_gnomad(df: pl.DataFrame, gnomad: pl.DataFrame, gnomad_source: str)
 
 def _prepare_output(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(
-        pl.col("all_inv_var_meta_beta")
-            .map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8)
-            .alias("beta"),
-        pl.col("all_inv_var_meta_sebeta")
-            .map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8)
-            .alias("se"),
+        sci_expr(pl.col("all_inv_var_meta_beta")).alias("beta"),
+        sci_expr(pl.col("all_inv_var_meta_sebeta")).alias("se"),
     ).select(
         pl.col("chr").alias("#chr"),
         pl.col("POS").alias("pos"),

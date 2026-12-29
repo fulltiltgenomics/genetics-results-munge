@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import annotate_consequence
-from create_caqtl_gene_indexed_qtl_file import CS_SCHEMA, OUTPUT_COLUMNS as QTL
+from qtl_gene_index import CS_SCHEMA, OUTPUT_COLUMNS as QTL
 
 SCRIPT = Path(annotate_consequence.__file__)
 # the two layouts annotate_consequence.py is run on: the combined credible set file and its

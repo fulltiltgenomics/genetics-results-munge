@@ -162,7 +162,12 @@ def load_gene_links(path: str, args: argparse.Namespace) -> pl.DataFrame:
         df = coords_from_id(df, args.links_id_col)
     else:
         df = normalize_coords(df, args.links_chrom_col, args.links_start_col, args.links_end_col)
+    return aggregate_gene_links(df, args)
 
+
+def aggregate_gene_links(df: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
+    """Aggregate coordinate-normalized peak->gene links to one comma-joined gene list per peak
+    key (`_key`), symbol and id paired positionally."""
     df = df.with_columns(peak_key().alias("_key"))
     gene = pl.col(args.links_gene_col).cast(pl.Utf8) if args.links_gene_col in df.columns else pl.lit(None, dtype=pl.Utf8)
     geneid = pl.col(args.links_geneid_col).cast(pl.Utf8) if args.links_geneid_col in df.columns else pl.lit(None, dtype=pl.Utf8)
@@ -199,6 +204,49 @@ def load_gene_links(path: str, args: argparse.Namespace) -> pl.DataFrame:
     )
 
 
+def join_gene_links(df, links):
+    """Add `target_gene` / `target_gene_id` from a `load_gene_links`-shaped table by peak key, or
+    both as null when `links` is None. `df` and `links` are both eager or both lazy."""
+    if links is None:
+        return df.with_columns(
+            pl.lit(None, dtype=pl.Utf8).alias("target_gene"),
+            pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
+        )
+    return df.with_columns(peak_key().alias("_key")).join(links, on="_key", how="left").drop("_key")
+
+
+def matrix_coords(df: pl.DataFrame, args: argparse.Namespace) -> tuple[pl.DataFrame, list[str]]:
+    """Normalize a cCRE-by-cell-type matrix's coordinates (`args.id_col`, or the three
+    `args.{chrom,start,end}_col`) to numeric chrom/start/end, dropping non-canonical contigs.
+
+    Also returns the source coordinate columns still on the frame, which are not cell types.
+    """
+    if args.id_col:
+        df = coords_from_id(df, args.id_col)
+        coord_source_cols = [args.id_col]
+    else:
+        df = normalize_coords(df, args.chrom_col, args.start_col, args.end_col)
+        coord_source_cols = [args.chrom_col, args.start_col, args.end_col]
+    return df, [c for c in coord_source_cols if c in df.columns]
+
+
+def unpivot_matrix(df: pl.DataFrame, cell_cols: list[str], args: argparse.Namespace) -> pl.DataFrame:
+    """Unpivot a coord-normalized matrix to one row per (cCRE, cell_type) whose value is above
+    `args.min_score`, with the value as `score` (null when `args.score_type` is "presence")."""
+    long = df.unpivot(
+        index=["chrom", "start", "end"], on=cell_cols,
+        variable_name="cell_type", value_name="_value",
+    )
+    long = long.with_columns(pl.col("_value").cast(pl.Float64, strict=False))
+    long = long.filter(pl.col("_value") > args.min_score)
+
+    if args.score_type == "presence":
+        long = long.with_columns(pl.lit(None, dtype=pl.Utf8).alias("score"))
+    else:
+        long = long.with_columns(pl.col("_value").alias("score"))
+    return long.drop("_value")
+
+
 def build_matrix_output(long: pl.DataFrame, args: argparse.Namespace, resource: str, **constants) -> pl.DataFrame:
     """Assemble the open_chromatin columns of a cCRE-by-cell-type matrix munge from its long
     (cCRE, cell_type) table: `peak_id`, the gene links of `args.ccre_gene_links`, `n_cells` from
@@ -209,14 +257,7 @@ def build_matrix_output(long: pl.DataFrame, args: argparse.Namespace, resource: 
     """
     df = long.with_columns(peak_key().alias("peak_id"))
 
-    if args.ccre_gene_links:
-        links = load_gene_links(args.ccre_gene_links, args)
-        df = df.with_columns(peak_key().alias("_key")).join(links, on="_key", how="left").drop("_key")
-    else:
-        df = df.with_columns(
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene"),
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
-        )
+    df = join_gene_links(df, load_gene_links(args.ccre_gene_links, args) if args.ccre_gene_links else None)
 
     if args.cell_metadata:
         meta = pl.read_csv(args.cell_metadata, separator="\t", infer_schema_length=10_000)

@@ -9,11 +9,11 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
     GNOMAD_LOCAL_DEFAULT, chrom_code_expr, create_af_af_plot_by_type, gnomad_plot_parser,
-    pick_gnomad_rows, read_gnomad_filtered, save_gnomad_by_variant_key, write_sumstat_output,
+    pick_gnomad_rows, read_gnomad_filtered, save_gnomad_by_variant_key, sci_expr, write_sumstat_output,
+    z_mlog10p_expr,
 )
 
 
@@ -69,7 +69,7 @@ def read_sumstats(filepath: str) -> pl.DataFrame:
             # mlog10p: use beta/se when p underflows to 0
             pl.when(pl.col("p_value").eq(0) | pl.col("p_value").is_null())
             .then(
-                ((-log_ndtr(-(pl.col("beta") / pl.col("standard_error")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("beta") / pl.col("standard_error"))
             )
             .otherwise((-np.log10(pl.col("p_value"))).round(4))
             .alias("mlog10p"),
@@ -142,8 +142,8 @@ def join_with_gnomad(
 
 def _prepare_output(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(
-        pl.col("beta").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("beta"),
-        pl.col("standard_error").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("se"),
+        sci_expr(pl.col("beta")).alias("beta"),
+        sci_expr(pl.col("standard_error")).alias("se"),
     ).select(
         pl.col("chromosome").alias("#chr"),
         pl.col("base_pair_position").alias("pos"),

@@ -66,7 +66,7 @@ import polars as pl
 
 from brava_phenotypes import source_file_code
 from exome_utils import read_gencode
-from sumstat_utils import fetch_gs, upload_to_gcs, write_exome_output
+from sumstat_utils import fetch_gs, upload_to_gcs, write_exome_output, z_mlog10p_expr
 
 GENE_PREFIX = "gs://daly-genetics-results/raw/brava/gene/"
 PHENO_JSON = "gs://daly-genetics-results/mapping_files/brava_pheno.json"
@@ -144,12 +144,7 @@ def mlog10p_expr(df: pl.DataFrame) -> pl.Expr:
     if df.filter(pl.col("Pvalue") == 0).height == 0:
         return direct
     # only reached by a file that underflows, which is also the only reason this run needs scipy
-    from numpy import log
-    from scipy.special import log_ndtr
-
-    recovered = (
-        (-log_ndtr(-(pl.col("BETA_Burden") / pl.col("SE_Burden")).abs()) - log(2)) / log(10)
-    ).round(4)
+    recovered = z_mlog10p_expr(pl.col("BETA_Burden") / pl.col("SE_Burden"))
     return pl.when(pl.col("Pvalue") > 0).then(direct).otherwise(recovered)
 
 

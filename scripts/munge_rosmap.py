@@ -105,6 +105,7 @@ import polars as pl
 from peak_utils import (
     OPEN_CHROMATIN_COLUMNS,
     add_cell_type_names,
+    join_gene_links,
     load_gene_links,
     normalize_coords,
     open_chromatin_gcs_paths,
@@ -287,14 +288,7 @@ def build_output(long: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
     if score_type == "presence":
         df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("score"))
 
-    if args.links:
-        links = load_gene_links(args.links, args)
-        df = df.with_columns(peak_key().alias("_key")).join(links, on="_key", how="left").drop("_key")
-    else:
-        df = df.with_columns(
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene"),
-            pl.lit(None, dtype=pl.Utf8).alias("target_gene_id"),
-        )
+    df = join_gene_links(df, load_gene_links(args.links, args) if args.links else None)
 
     df = df.with_columns(
         pl.lit(DATASET).alias("dataset"),

@@ -123,10 +123,10 @@ from peak_utils import (
     build_matrix_output,
     check_sample_chroms,
     check_sample_symbols_only,
-    coords_from_id,
     external_sort_bgzip_index,
-    normalize_coords,
+    matrix_coords,
     open_chromatin_gcs_paths,
+    unpivot_matrix,
     upload_to_gcs,
     write_and_check_sample,
 )
@@ -259,36 +259,6 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def _normalize_matrix_coords(df: pl.DataFrame, args: argparse.Namespace) -> tuple[pl.DataFrame, list[str]]:
-    """Normalize coords to numeric chrom/start/end (dropping non-canonical contigs) and return the
-    frame plus the original coordinate/id source columns present (to exclude from the cell columns)."""
-    if args.id_col:
-        df = coords_from_id(df, args.id_col)
-        coord_source_cols = [args.id_col]
-    else:
-        df = normalize_coords(df, args.chrom_col, args.start_col, args.end_col)
-        coord_source_cols = [args.chrom_col, args.start_col, args.end_col]
-    coord_source_cols = [c for c in coord_source_cols if c in df.columns]
-    return df, coord_source_cols
-
-
-def _unpivot_to_long(df: pl.DataFrame, cell_cols: list[str], args: argparse.Namespace) -> pl.DataFrame:
-    """Unpivot a wide (already coord-normalized) frame to one row per accessible (cCRE, cell_type),
-    keeping entries with value > min-score and emitting the `score` column per score_type."""
-    long = df.unpivot(
-        index=["chrom", "start", "end"], on=cell_cols,
-        variable_name="cell_type", value_name="_value",
-    )
-    long = long.with_columns(pl.col("_value").cast(pl.Float64, strict=False))
-    long = long.filter(pl.col("_value") > args.min_score)
-
-    if args.score_type == "presence":
-        long = long.with_columns(pl.lit(None, dtype=pl.Utf8).alias("score"))
-    else:
-        long = long.with_columns(pl.col("_value").alias("score"))
-    return long.drop("_value")
-
-
 def load_matrix(args: argparse.Namespace) -> pl.DataFrame:
     """Read the cCRE x cell-type matrix and unpivot to long: one row per (cCRE, cell_type).
 
@@ -296,11 +266,11 @@ def load_matrix(args: argparse.Namespace) -> pl.DataFrame:
     build_matrix_batched() instead, which avoids the dense in-RAM unpivot.
     """
     df = pl.read_csv(args.ccre_matrix, separator="\t", infer_schema_length=10_000)
-    df, coord_source_cols = _normalize_matrix_coords(df, args)
+    df, coord_source_cols = matrix_coords(df, args)
     cell_cols = [c for c in df.columns if c not in {"chrom", "start", "end", *coord_source_cols}]
     if not cell_cols:
         raise ValueError("no cell-type value columns found in --ccre-matrix (check coordinate/id flags)")
-    return _unpivot_to_long(df, cell_cols, args)
+    return unpivot_matrix(df, cell_cols, args)
 
 
 def build_matrix_batched(args: argparse.Namespace, output_path: str) -> int:
@@ -330,8 +300,8 @@ def build_matrix_batched(args: argparse.Namespace, output_path: str) -> int:
             batch = cell_cols[start:start + batch_size]
             sub = pl.read_csv(args.ccre_matrix, separator="\t", columns=[*coord_cols, *batch],
                               infer_schema_length=10_000)
-            sub, coord_source_cols = _normalize_matrix_coords(sub, args)
-            long = _unpivot_to_long(sub, batch, args)
+            sub, _ = matrix_coords(sub, args)
+            long = unpivot_matrix(sub, batch, args)
             out = build_output(long, args)
             assert out.columns == OUTPUT_COLUMNS, f"column order mismatch: {out.columns}"
             bfh.write(out.write_csv(separator="\t", include_header=False, null_value="NA").encode())

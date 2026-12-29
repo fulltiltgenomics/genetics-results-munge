@@ -6,7 +6,6 @@ auto-detecting the type from the header. Each row is a variant-target pair.
 """
 
 import argparse
-import subprocess
 import warnings
 from pathlib import Path
 
@@ -14,12 +13,11 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
 from sumstat_utils import (
-    GNOMAD_AF_COLS, GNOMAD_KEEP_COLS,
+    GNOMAD_KEEP_COLS,
     build_rsid_set, chrom_code_expr, create_af_af_plot, gnomad_plot_parser, pick_gnomad_rows,
-    write_exome_output,
+    read_gnomad_filtered, sci_expr, stream_gnomad_by_rsid, write_exome_output, z_mlog10p_expr,
 )
 
 # gnomAD columns to keep: standard + annotation
@@ -31,94 +29,6 @@ def parse_args() -> argparse.Namespace:
     parser = gnomad_plot_parser(__doc__, "Path to Data-S1.tab or Data-S3.tab")
     parser.add_argument("--norm-mapping", help="Normalization mapping TSV from normalize_asmqtl.py")
     return parser.parse_args()
-
-
-# a truncated stream ends early without an error. the served v4.1.1 file has 909M lines
-# (the two-row v4.0 one had ~855M)
-MIN_GNOMAD_LINES = 800_000_000
-
-
-def stream_gnomad_with_annot(
-    gnomad_path: str, rsids: set[str], save_path: str,
-) -> pl.DataFrame:
-    """Stream gnomAD keeping matching rsids, including annotation columns.
-
-    Supports both GCS (gs://) and local paths. Validates that the full file
-    was read by checking total line count.
-    """
-    if gnomad_path.startswith("gs://"):
-        cmd = f"gcloud storage cat {gnomad_path} | zcat"
-    else:
-        cmd = f"zcat {gnomad_path}"
-
-    proc = subprocess.Popen(
-        cmd, shell=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, bufsize=4_000_000,
-    )
-
-    header = proc.stdout.readline().strip().split("\t")
-    col_idx = {}
-    for col in GNOMAD_COLS:
-        if col in header:
-            col_idx[col] = header.index(col)
-
-    rsids_idx = col_idx["rsids"]
-
-    outf = open(save_path, "w")
-    outf.write("\t".join(col_idx.keys()) + "\n")
-
-    n_lines = 0
-    n_matches = 0
-    for line in proc.stdout:
-        n_lines += 1
-        if n_lines % 10_000_000 == 0:
-            print(f"  gnomAD: {n_lines / 1e6:.0f}M lines scanned, {n_matches} matches", flush=True)
-        fields = line.split("\t")
-        if len(fields) <= rsids_idx:
-            continue
-        rsid_field = fields[rsids_idx]
-        if rsid_field and rsids.intersection(rsid_field.split(",")):
-            out_fields = [fields[idx].rstrip("\n") for idx in col_idx.values()]
-            outf.write("\t".join(out_fields) + "\n")
-            n_matches += 1
-
-    outf.close()
-    proc.wait()
-    print(f"  gnomAD: done. {n_lines / 1e6:.1f}M lines scanned, {n_matches} matches", flush=True)
-
-    if n_lines < MIN_GNOMAD_LINES:
-        import os
-        os.remove(save_path)
-        raise RuntimeError(
-            f"gnomAD stream truncated: only {n_lines / 1e6:.1f}M lines read "
-            f"(expected >{MIN_GNOMAD_LINES / 1e6:.0f}M). "
-            f"Re-run or use a local gnomAD file with --gnomad."
-        )
-
-    print(f"  saved filtered gnomAD to {save_path}")
-    return read_gnomad_with_annot(save_path)
-
-
-def read_gnomad_with_annot(filepath: str) -> pl.DataFrame:
-    """Read filtered gnomAD TSV including annotation columns."""
-    schema_overrides = {
-        "#chr": pl.Int32, "pos": pl.Int32,
-        **{c: pl.Float64 for c in GNOMAD_AF_COLS},
-    }
-    if filepath.endswith(".gz"):
-        proc = subprocess.Popen(["zcat", filepath], stdout=subprocess.PIPE)
-        df = pl.read_csv(
-            proc.stdout, separator="\t", null_values=["NA"],
-            schema_overrides=schema_overrides, ignore_errors=True,
-        )
-        proc.wait()
-    else:
-        df = pl.read_csv(
-            filepath, separator="\t", null_values=["NA"],
-            schema_overrides=schema_overrides, ignore_errors=True,
-        )
-    return df.rename({"#chr": "chr"})
 
 
 def read_asmqtl(filepath: str) -> tuple[pl.DataFrame, str]:
@@ -200,7 +110,7 @@ def read_asmqtl(filepath: str) -> tuple[pl.DataFrame, str]:
         df = df.with_columns(
             pl.when(pl.col("SeqVariant_5mCpG_pvalue").eq(0))
             .then(
-                ((-log_ndtr(-(pl.col("_beta_raw") / pl.col("_se_raw")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("_beta_raw") / pl.col("_se_raw"))
             )
             .otherwise((-np.log10(pl.col("SeqVariant_5mCpG_pvalue"))).round(4))
             .alias("mlog10p"),
@@ -276,8 +186,8 @@ def _prepare_output(df: pl.DataFrame) -> pl.DataFrame:
             df = df.with_columns(pl.lit(None).cast(pl.Utf8).alias(col))
 
     return df.with_columns(
-        pl.col("_beta_raw").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("beta"),
-        pl.col("_se_raw").map_elements(lambda x: f"{x:.3e}" if x is not None else None, return_dtype=pl.Utf8).alias("se"),
+        sci_expr(pl.col("_beta_raw")).alias("beta"),
+        sci_expr(pl.col("_se_raw")).alias("se"),
     ).select(
         "#chr", "pos", "ref", "alt", "rsid",
         "beta", "se", "mlog10p", "af",
@@ -329,12 +239,12 @@ def main():
 
         if args.gnomad_filtered:
             print(f"Reading filtered gnomAD from {args.gnomad_filtered}...")
-            gnomad = read_gnomad_with_annot(args.gnomad_filtered)
+            gnomad = read_gnomad_filtered(args.gnomad_filtered)
         else:
             rsids = build_rsid_set(deduped)
             print(f"  {len(rsids)} unique rsids")
             print(f"Streaming gnomAD from {args.gnomad}...")
-            gnomad = stream_gnomad_with_annot(args.gnomad, rsids, gnomad_save_path)
+            gnomad = stream_gnomad_by_rsid(args.gnomad, rsids, gnomad_save_path, GNOMAD_COLS)
 
         print(f"  {gnomad.height} gnomAD rows loaded")
 

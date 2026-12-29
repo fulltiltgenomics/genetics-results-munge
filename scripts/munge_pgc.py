@@ -7,9 +7,8 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 import polars as pl
-from scipy.special import log_ndtr
 
-from sumstat_utils import chrom_code_expr, run_rsid_munge
+from sumstat_utils import chrom_code_expr, run_rsid_munge, z_mlog10p_expr
 
 # case and control frequencies of A1: flipped with the effect, written between af and INFO
 FREQ_COLS = ["FRQ_A", "FRQ_U"]
@@ -65,7 +64,7 @@ def read_pgc_sumstats(filepath: str) -> pl.DataFrame:
             # mlog10p with underflow handling
             pl.when(pl.col("P").eq(0))
             .then(
-                ((-log_ndtr(-(pl.col("beta") / pl.col("SE")).abs()) - np.log(2)) / np.log(10)).round(4)
+                z_mlog10p_expr(pl.col("beta") / pl.col("SE"))
             )
             .otherwise((-np.log10(pl.col("P"))).round(4))
             .alias("mlog10p"),
